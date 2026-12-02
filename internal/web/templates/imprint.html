@@ -1,0 +1,8 @@
+{{define "title"}}Impressum{{end}}
+{{define "content"}}
+<div class="prose">
+  <h1>Impressum</h1>
+  {{if .Text}}<div class="pre">{{.Text}}</div>
+  {{else}}<p class="notice notice-err">Für diese Installation ist noch kein Impressum hinterlegt. Der Betreiber hinterlegt den Text über die Einstellung <code>IMPRINT_FILE</code>.</p>{{end}}
+</div>
+{{end}}

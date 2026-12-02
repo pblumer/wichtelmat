@@ -1,0 +1,18 @@
+{{define "title"}}Neues Kennwort{{end}}
+{{define "content"}}
+<div class="narrow">
+  <h1>Neues Kennwort setzen</h1>
+  {{if .Invalid}}
+    <p class="notice notice-err" role="alert">Dieser Link ist ungültig oder abgelaufen.</p>
+    <p><a href="/kennwort/vergessen">Neuen Link anfordern</a></p>
+  {{else}}
+    {{with .Error}}<p class="notice notice-err" role="alert">{{.}}</p>{{end}}
+    <form method="post" class="card form">
+      <label for="password">Neues Kennwort</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" required minlength="10" aria-describedby="pw-hint">
+      <p class="hint" id="pw-hint">Mindestens 10 Zeichen. Alle bestehenden Sitzungen werden beendet.</p>
+      <div class="actions"><button class="btn" type="submit">Kennwort speichern</button></div>
+    </form>
+  {{end}}
+</div>
+{{end}}

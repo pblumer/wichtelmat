@@ -1,0 +1,44 @@
+{{define "robots"}}index, follow{{end}}
+{{define "title"}}Hilfe{{end}}
+{{define "content"}}
+<div class="prose">
+  <h1>So funktioniert es</h1>
+
+  <h2>Für Oberwichtel</h2>
+  <ol>
+    <li><strong>Aktion anlegen.</strong> Sie erfassen Titel, Datum und optional einen maximalen Geschenkwert. Dabei entsteht Ihr Konto, mit dem Sie mehrere Aktionen verwalten können.</li>
+    <li><strong>Wichtel einladen.</strong> Sie erfassen Name und E-Mail-Adresse jeder Person oder verteilen den Link zur Selbstanmeldung. Jede Person erhält einen persönlichen Link.</li>
+    <li><strong>Ausnahmen festlegen.</strong> Paare, die sich gegenseitig nicht ziehen sollen, schliessen Sie aus. Pro Wichtel sind mehrere Ausnahmen möglich.</li>
+    <li><strong>Auslosen.</strong> Sobald mindestens drei Wichtel zugesagt haben, starten Sie die Auslosung. Jede Person erhält ihr Ergebnis per E-Mail.</li>
+  </ol>
+
+  <h2>Für Wichtel</h2>
+  <p>Sie benötigen kein Konto. Über den persönlichen Link aus der Einladung sagen Sie zu oder ab. Je nach Aktion hinterlegen Sie einen Wunschzettel und Ihre Postanschrift. Nach der Auslosung zeigt dieselbe Seite, wen Sie beschenken.</p>
+
+  <h2>Häufige Fragen</h2>
+
+  <h3>Sieht der Oberwichtel, wer wen beschenkt?</h3>
+  <p>Nein. Die Oberfläche zeigt dem Oberwichtel nur das eigene Ergebnis. Technisch liegt die Zuordnung in der Datenbank dieser Installation; wer die Installation betreibt und auf die Datenbank zugreift, kann sie einsehen.</p>
+
+  <h3>Geht es auch mit einer ungeraden Anzahl?</h3>
+  <p>Ja. Es werden keine Paare gebildet. Jede Person beschenkt genau eine andere und wird von genau einer beschenkt. Nötig sind mindestens drei bestätigte Wichtel.</p>
+
+  <h3>Warum lässt sich die Auslosung nicht starten?</h3>
+  <p>Die Aktionsseite zeigt die offenen Voraussetzungen: mindestens drei Zusagen, bei Wichteln per Post eine Anschrift aller bestätigten Wichtel, und Ausnahmen, die noch eine gültige Zuordnung zulassen.</p>
+
+  <h3>Was geschieht mit unbeantworteten Einladungen?</h3>
+  <p>Wer bis zur Auslosung nicht zugesagt hat, nimmt nicht teil. Eine Auslosung lässt sich nicht wiederholen.</p>
+
+  <h3>Kann ich meinen Wunschzettel nach der Auslosung ändern?</h3>
+  <p>Ja. Die Person, die Sie beschenkt, wird per E-Mail über die Änderung informiert.</p>
+
+  <h3>Ich habe meine Einladung oder mein Ergebnis verloren.</h3>
+  <p>Der Oberwichtel kann die Einladung und nach der Auslosung das Ergebnis erneut an Ihre Adresse senden lassen, ohne den Inhalt zu sehen.</p>
+
+  <h3>Wie lange bleiben die Daten gespeichert?</h3>
+  <p>Eine ausgeloste Aktion wird {{.AfterDrawDays}} Tage nach der Auslosung gelöscht, frühestens jedoch {{.AfterDrawDays}} Tage nach dem Datum der Aktion. Eine nicht ausgeloste Aktion wird nach {{.InactiveDays}} Tagen ohne Aktivität gelöscht. Oberwichtel-Konten bleiben bestehen, bis sie im Konto gelöscht werden.</p>
+
+  <h3>Was kostet die Nutzung?</h3>
+  <p>Nichts. Es werden keine Zahlungsdaten erfragt, es gibt keine Werbung und kein Tracking.</p>
+</div>
+{{end}}

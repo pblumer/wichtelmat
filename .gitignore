@@ -1,0 +1,6 @@
+/data/
+/wichtelmat
+*.db
+*.db-shm
+*.db-wal
+.env

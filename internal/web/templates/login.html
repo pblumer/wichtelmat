@@ -1,0 +1,19 @@
+{{define "title"}}Anmelden{{end}}
+{{define "content"}}
+<div class="narrow">
+  <h1>Anmelden</h1>
+  <p>Melden Sie sich als Oberwichtel an, um Ihre Aktionen zu verwalten. Wichtel benötigen kein Konto; sie nutzen den persönlichen Link aus ihrer Einladung.</p>
+  {{with .Error}}<p class="notice notice-err" role="alert">{{.}}</p>{{end}}
+  <form method="post" action="/anmelden" class="card form">
+    <label for="email">E-Mail-Adresse</label>
+    <input id="email" name="email" type="email" autocomplete="username" required value="{{.Email}}">
+    <label for="password">Kennwort</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <div class="actions">
+      <button class="btn" type="submit">Anmelden</button>
+      <a href="/kennwort/vergessen">Kennwort vergessen?</a>
+    </div>
+  </form>
+  <p>Noch kein Konto? <a href="/start">Starten Sie Ihre erste Aktion.</a></p>
+</div>
+{{end}}

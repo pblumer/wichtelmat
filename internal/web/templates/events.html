@@ -1,0 +1,21 @@
+{{define "title"}}Meine Aktionen{{end}}
+{{define "content"}}
+<div class="head-row">
+  <h1>Meine Aktionen</h1>
+  <a class="btn" href="/aktionen/neu">Neue Aktion</a>
+</div>
+{{if .Events}}
+<ul class="event-list">
+  {{range .Events}}
+  <li class="card">
+    <a class="event-link" href="/aktionen/{{.ID}}">{{.Title}}</a>
+    <span class="muted">{{fmtDate .Date}}</span>
+    {{if .DrawnAt.Valid}}<span class="tag tag-done">ausgelost</span>
+    {{else}}<span class="tag">{{.Accepted}} von {{.Total}} zugesagt</span>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="card empty">Sie haben noch keine Aktion. <a href="/aktionen/neu">Legen Sie die erste an.</a></p>
+{{end}}
+{{end}}
