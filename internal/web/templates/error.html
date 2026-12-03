@@ -1,0 +1,8 @@
+{{define "title"}}Fehler {{.Status}}{{end}}
+{{define "content"}}
+<div class="narrow">
+  <h1>{{if eq .Status 404}}Nicht gefunden{{else if eq .Status 429}}Zu viele Anfragen{{else}}Fehler{{end}}</h1>
+  <p>{{.Message}}</p>
+  <p><a href="/">Zur Startseite</a></p>
+</div>
+{{end}}

@@ -1,0 +1,44 @@
+{{define "title"}}Konto{{end}}
+{{define "content"}}
+<div class="narrow wide">
+  <h1>Konto</h1>
+
+  <section class="card" aria-labelledby="h-profil">
+    <h2 id="h-profil">Kontodaten</h2>
+    {{if eq .ErrorSection "profile"}}<p class="notice notice-err" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/konto/profil" class="form">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" required maxlength="80" autocomplete="name" value="{{.Name}}">
+      <label for="email">E-Mail-Adresse</label>
+      <input id="email" name="email" type="email" required autocomplete="username" value="{{.Email}}">
+      <label for="cp1">Aktuelles Kennwort zur Bestätigung</label>
+      <input id="cp1" name="current_password" type="password" required autocomplete="current-password">
+      <div class="actions"><button class="btn" type="submit">Speichern</button></div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="h-kennwort">
+    <h2 id="h-kennwort">Kennwort ändern</h2>
+    {{if eq .ErrorSection "password"}}<p class="notice notice-err" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/konto/kennwort" class="form">
+      <label for="cp2">Aktuelles Kennwort</label>
+      <input id="cp2" name="current_password" type="password" required autocomplete="current-password">
+      <label for="np">Neues Kennwort</label>
+      <input id="np" name="new_password" type="password" required minlength="10" autocomplete="new-password" aria-describedby="np-hint">
+      <p class="hint" id="np-hint">Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.</p>
+      <div class="actions"><button class="btn" type="submit">Kennwort ändern</button></div>
+    </form>
+  </section>
+
+  <section class="card card-danger" aria-labelledby="h-del">
+    <h2 id="h-del">Konto löschen</h2>
+    <p>Löscht Ihr Konto mit allen Aktionen, Wichteln, Wunschzetteln und Anschriften sofort und unwiderruflich.</p>
+    {{if eq .ErrorSection "delete"}}<p class="notice notice-err" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/konto/loeschen" class="form" data-confirm="Konto und alle Aktionen wirklich unwiderruflich löschen?">
+      <label for="cp3">Aktuelles Kennwort zur Bestätigung</label>
+      <input id="cp3" name="current_password" type="password" required autocomplete="current-password">
+      <div class="actions"><button class="btn btn-danger" type="submit">Konto löschen</button></div>
+    </form>
+  </section>
+</div>
+{{end}}

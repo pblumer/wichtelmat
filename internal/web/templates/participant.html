@@ -1,0 +1,75 @@
+{{define "title"}}{{.Event.Title}}{{end}}
+{{define "content"}}
+{{$e := .Event}}{{$p := .P}}{{$drawn := .Event.DrawnAt.Valid}}
+<div class="narrow wide">
+  <p class="eyebrow">Wichtel-Aktion</p>
+  <h1>{{$e.Title}}</h1>
+  <p class="lead">Hallo {{$p.Name}}!</p>
+  {{with .Error}}<p class="notice notice-err" role="alert">{{.}}</p>{{end}}
+
+  {{if .Recipient}}
+  <section class="card result" aria-labelledby="h-ergebnis">
+    <h2 id="h-ergebnis">Sie beschenken</h2>
+    <p class="recipient">{{.Recipient.Name}}</p>
+    {{if $e.Wishlist}}
+      <h3>Wunschzettel von {{.Recipient.Name}}</h3>
+      {{if .Recipient.Wishlist}}<div class="quote pre">{{.Recipient.Wishlist}}</div>
+      {{else}}<p class="muted">Es ist kein Wunschzettel hinterlegt.</p>{{end}}
+    {{end}}
+    {{if and $e.Shipping .Recipient.Address}}
+      <h3>Postanschrift von {{.Recipient.Name}}</h3>
+      <div class="quote pre">{{.Recipient.Address}}</div>
+    {{end}}
+    <p class="hint">Bitte behalten Sie das Ergebnis für sich. Diese Seite zeigt immer den aktuellen Stand.</p>
+  </section>
+  {{else if $drawn}}
+  <p class="notice notice-err">Die Auslosung hat bereits stattgefunden. Sie waren zu diesem Zeitpunkt nicht als Wichtel bestätigt und nehmen daher nicht teil.</p>
+  {{else if eq $p.Status "accepted"}}
+  <p class="notice notice-ok">Sie haben zugesagt. Sobald ausgelost wurde, erhalten Sie eine E-Mail und sehen hier, wen Sie beschenken.</p>
+  {{else if eq $p.Status "declined"}}
+  <p class="notice notice-err">Sie haben abgesagt. Bis zur Auslosung können Sie Ihre Entscheidung noch ändern.</p>
+  {{end}}
+
+  <section class="card" aria-labelledby="h-aktion">
+    <h2 id="h-aktion">Zur Aktion</h2>
+    <dl class="facts">
+      <dt>Organisiert von</dt><dd>{{$e.OrganizerName}}</dd>
+      <dt>Datum</dt><dd>{{fmtDate $e.Date}}</dd>
+      {{if $e.Budget}}<dt>Maximaler Geschenkwert</dt><dd>{{$e.Budget}}</dd>{{end}}
+    </dl>
+    {{if and $e.Invitation (not $drawn)}}<div class="quote pre">{{$e.Invitation}}</div>{{end}}
+  </section>
+
+  {{if or (not $drawn) .Recipient}}
+  <section class="card" aria-labelledby="h-angaben">
+    <h2 id="h-angaben">{{if $drawn}}Ihre Angaben{{else}}Ihre Teilnahme{{end}}</h2>
+    {{if and $drawn (not $e.Wishlist) (not $e.Shipping)}}
+      <p class="muted">Für diese Aktion sind keine weiteren Angaben nötig.</p>
+    {{else}}
+    <form method="post" class="form">
+      {{if $e.Wishlist}}
+        <label for="wishlist">Ihr Wunschzettel</label>
+        <textarea id="wishlist" name="wishlist" rows="6" maxlength="3000" aria-describedby="wl-hint">{{.Wishlist}}</textarea>
+        <p class="hint" id="wl-hint">Freiwillig. Ihren Wunschzettel sieht nur die Person, die Sie beschenkt.{{if $drawn}} Sie wird über Änderungen per E-Mail informiert.{{else}} Sie können ihn auch nach der Auslosung noch ändern.{{end}}</p>
+      {{end}}
+      {{if $e.Shipping}}
+        <label for="address">Ihre Postanschrift <span class="req">Pflichtfeld bei Zusage</span></label>
+        <textarea id="address" name="address" rows="4" maxlength="500" autocomplete="street-address" aria-describedby="ad-hint">{{.Address}}</textarea>
+        <p class="hint" id="ad-hint">Die Geschenke werden per Post versendet. Ihre Anschrift sieht nur die Person, die Sie beschenkt.</p>
+      {{end}}
+      <div class="actions">
+        {{if $drawn}}
+          <button class="btn" type="submit" name="action" value="accept">Änderungen speichern</button>
+        {{else}}
+          <button class="btn" type="submit" name="action" value="accept">{{if eq $p.Status "accepted"}}Änderungen speichern{{else}}Ich mache mit{{end}}</button>
+          {{if ne $p.Status "declined"}}<button class="btn btn-ghost btn-danger" type="submit" name="action" value="decline">{{if eq $p.Status "accepted"}}Teilnahme absagen{{else}}Ich mache nicht mit{{end}}</button>{{end}}
+        {{end}}
+      </div>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+
+  <p class="hint">Dieser Link ist Ihr persönlicher Zugang. Bitte geben Sie ihn nicht weiter. Die Daten dieser Aktion werden am {{.DeleteAfter}} automatisch gelöscht{{if not $drawn}}, sofern bis dahin nichts weiter geschieht{{end}}.</p>
+</div>
+{{end}}

@@ -1,0 +1,83 @@
+{{define "title"}}{{if eq .Mode "edit"}}Aktion bearbeiten{{else}}Aktion anlegen{{end}}{{end}}
+{{define "content"}}
+<div class="narrow wide">
+  {{if eq .Mode "edit"}}
+    <p class="crumb"><a href="/aktionen/{{.Event.ID}}">Zurück zur Aktion</a></p>
+    <h1>Aktion bearbeiten</h1>
+  {{else}}
+    <h1>Aktion anlegen</h1>
+    <p>Im ersten Schritt erfassen Sie die Rahmendaten. Im zweiten Schritt laden Sie die Wichtel ein.</p>
+  {{end}}
+  {{with .Errors.form}}<p class="notice notice-err" role="alert">{{.}}</p>{{end}}
+
+  <form method="post" class="form" novalidate>
+    {{if eq .Mode "start"}}
+    <fieldset class="card">
+      <legend>Ihr Oberwichtel-Konto</legend>
+      <p class="hint">Mit diesem Konto verwalten Sie Ihre Aktionen. Sie haben bereits ein Konto? <a href="/anmelden">Anmelden</a></p>
+      <div class="grid2">
+        <div>
+          <label for="email">E-Mail-Adresse <span class="req">Pflichtfeld</span></label>
+          <input id="email" name="email" type="email" autocomplete="username" required value="{{.Email}}" {{if .Errors.email}}aria-invalid="true" aria-describedby="err-email"{{end}}>
+          {{with .Errors.email}}<p class="field-error" id="err-email">{{.}}</p>{{end}}
+        </div>
+        <div>
+          <label for="password">Kennwort <span class="req">Pflichtfeld</span></label>
+          <input id="password" name="password" type="password" autocomplete="new-password" required minlength="10" aria-describedby="pw-hint{{if .Errors.password}} err-password{{end}}" {{if .Errors.password}}aria-invalid="true"{{end}}>
+          <p class="hint" id="pw-hint">Mindestens 10 Zeichen.</p>
+          {{with .Errors.password}}<p class="field-error" id="err-password">{{.}}</p>{{end}}
+        </div>
+      </div>
+      <div class="hp" aria-hidden="true">
+        <label for="website">Dieses Feld bitte leer lassen</label>
+        <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+      </div>
+    </fieldset>
+    {{end}}
+
+    <fieldset class="card">
+      <legend>Rahmendaten</legend>
+      <div class="grid2">
+        <div>
+          <label for="title">Titel der Aktion <span class="req">Pflichtfeld</span></label>
+          <input id="title" name="title" type="text" required maxlength="100" value="{{.Form.Title}}" {{if .Errors.title}}aria-invalid="true" aria-describedby="err-title"{{end}}>
+          {{with .Errors.title}}<p class="field-error" id="err-title">{{.}}</p>{{end}}
+        </div>
+        <div>
+          <label for="organizer_name">Ihr Name als Oberwichtel <span class="req">Pflichtfeld</span></label>
+          <input id="organizer_name" name="organizer_name" type="text" required maxlength="80" autocomplete="name" value="{{.Form.OrganizerName}}" {{if .Errors.organizer_name}}aria-invalid="true" aria-describedby="err-organizer"{{end}}>
+          {{with .Errors.organizer_name}}<p class="field-error" id="err-organizer">{{.}}</p>{{end}}
+        </div>
+        <div>
+          <label for="date">Datum der Aktion <span class="req">Pflichtfeld</span></label>
+          <input id="date" name="date" type="date" required {{if .Today}}min="{{.Today}}"{{end}} value="{{.Form.Date}}" {{if .Errors.date}}aria-invalid="true" aria-describedby="err-date"{{end}}>
+          {{with .Errors.date}}<p class="field-error" id="err-date">{{.}}</p>{{end}}
+        </div>
+        <div>
+          <label for="budget">Maximaler Geschenkwert</label>
+          <input id="budget" name="budget" type="text" maxlength="40" placeholder="z. B. CHF 20" value="{{.Form.Budget}}" {{if .Errors.budget}}aria-invalid="true" aria-describedby="err-budget"{{end}}>
+          {{with .Errors.budget}}<p class="field-error" id="err-budget">{{.}}</p>{{end}}
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" name="wishlist" value="1" {{if .Form.Wishlist}}checked{{end}}> Wichtel dürfen einen Wunschzettel ausfüllen.</label>
+      <label class="check"><input type="checkbox" name="shipping" value="1" {{if .Form.Shipping}}checked{{end}}> Wichtel hinterlegen ihre Postanschrift (Wichteln per Post).</label>
+      <label class="check"><input type="checkbox" name="notify" value="1" {{if .Form.Notify}}checked{{end}}> Mich bei Zu- und Absagen per E-Mail benachrichtigen.</label>
+      {{if eq .Mode "edit"}}<p class="hint">Sie nehmen als Oberwichtel selbst an der Aktion teil.</p>
+      {{else}}<p class="hint">Sie nehmen als Oberwichtel automatisch selbst teil. Ihre Teilnahme können Sie später absagen.</p>{{end}}
+    </fieldset>
+
+    <fieldset class="card">
+      <legend>Einladungstext</legend>
+      <label for="invitation">Hallo <em>Name des Wichtels</em>!</label>
+      <textarea id="invitation" name="invitation" rows="7" maxlength="3000" aria-describedby="inv-hint{{if .Errors.invitation}} err-invitation{{end}}">{{.Form.Invitation}}</textarea>
+      <p class="hint" id="inv-hint">Freiwillig. Der Text steht in der Einladung nach der Anrede. Datum, Geschenkwert und der persönliche Link werden automatisch ergänzt.</p>
+      {{with .Errors.invitation}}<p class="field-error" id="err-invitation">{{.}}</p>{{end}}
+    </fieldset>
+
+    <div class="actions">
+      <button class="btn" type="submit">{{if eq .Mode "edit"}}Speichern{{else}}Weiter zu den Wichteln{{end}}</button>
+      {{if eq .Mode "edit"}}<a href="/aktionen/{{.Event.ID}}">Abbrechen</a>{{end}}
+    </div>
+  </form>
+</div>
+{{end}}

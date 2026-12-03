@@ -1,0 +1,32 @@
+{{define "robots"}}index, follow{{end}}
+{{define "title"}}Wichteln online organisieren{{end}}
+{{define "content"}}
+<section class="hero">
+  <h1>Wichteln organisieren. Wer wen beschenkt, bleibt geheim.</h1>
+  <p class="lead">Sie legen eine Aktion an und laden die Wichtel per E-Mail ein. Nach der Auslosung erfährt jede Person per E-Mail, wen sie beschenkt. Auch Sie als Oberwichtel sehen die Zuordnung nicht.</p>
+  {{if .User}}
+    <p><a class="btn" href="/aktionen">Zu meinen Aktionen</a> <a class="btn btn-ghost" href="/aktionen/neu">Neue Aktion</a></p>
+  {{else}}
+    <p><a class="btn" href="/start">Aktion starten</a> <a class="btn btn-ghost" href="/anmelden">Anmelden</a></p>
+  {{end}}
+</section>
+
+<section class="steps" aria-label="Ablauf">
+  <article class="card">
+    <span class="num" aria-hidden="true">1</span>
+    <h2>Aktion anlegen</h2>
+    <p>Titel, Datum und maximaler Geschenkwert. Auf Wunsch mit Wunschzettel und Postanschrift.</p>
+  </article>
+  <article class="card">
+    <span class="num" aria-hidden="true">2</span>
+    <h2>Wichtel einladen</h2>
+    <p>Per E-Mail oder über einen Link zur Selbstanmeldung. Jede Person sagt über ihren persönlichen Link zu oder ab.</p>
+  </article>
+  <article class="card">
+    <span class="num" aria-hidden="true">3</span>
+    <h2>Auslosen</h2>
+    <p>Ausnahmen festlegen, Auslosung starten. Das Ergebnis geht direkt und nur an die einzelnen Wichtel.</p>
+  </article>
+</section>
+<p class="center"><a href="/hilfe">Mehr zum Ablauf und häufige Fragen</a></p>
+{{end}}

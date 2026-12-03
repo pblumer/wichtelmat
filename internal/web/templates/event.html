@@ -1,0 +1,164 @@
+{{define "title"}}{{.Event.Title}}{{end}}
+{{define "content"}}
+{{$e := .Event}}{{$drawn := .Event.DrawnAt.Valid}}
+<p class="crumb"><a href="/aktionen">Meine Aktionen</a></p>
+<div class="head-row">
+  <h1>{{$e.Title}}</h1>
+  {{if $drawn}}<span class="tag tag-done">ausgelost</span>{{else}}<a class="btn btn-ghost btn-small" href="/aktionen/{{$e.ID}}/bearbeiten">Bearbeiten</a>{{end}}
+</div>
+
+{{if $drawn}}
+<p class="notice notice-ok">Diese Aktion wurde am {{fmtTime $e.DrawnAt.Int64}} ausgelost. Die Daten lassen sich nicht mehr ändern. Die Zuordnung ist nur den einzelnen Wichteln bekannt.</p>
+{{end}}
+
+<section class="card" aria-labelledby="h-daten">
+  <h2 id="h-daten">Aktionsdaten</h2>
+  <dl class="facts">
+    <dt>Oberwichtel</dt><dd>{{$e.OrganizerName}}</dd>
+    <dt>Datum</dt><dd>{{fmtDate $e.Date}}</dd>
+    <dt>Maximaler Geschenkwert</dt><dd>{{if $e.Budget}}{{$e.Budget}}{{else}}nicht festgelegt{{end}}</dd>
+    <dt>Wunschzettel</dt><dd>{{if $e.Wishlist}}aktiviert{{else}}nicht aktiviert{{end}}</dd>
+    <dt>Postanschrift</dt><dd>{{if $e.Shipping}}wird erfragt{{else}}wird nicht erfragt{{end}}</dd>
+    <dt>E-Mail bei Zu- und Absagen</dt><dd>{{if $e.Notify}}aktiviert{{else}}nicht aktiviert{{end}}</dd>
+    <dt>Automatische Löschung</dt><dd>am {{.DeleteAfter}}{{if not $drawn}} (bei Inaktivität){{end}}</dd>
+  </dl>
+  {{if $e.Invitation}}
+  <h3>Einladungstext</h3>
+  <div class="quote pre">Hallo <em>Name des Wichtels</em>!
+
+{{$e.Invitation}}</div>
+  {{end}}
+  {{if .SelfURL}}<p><a class="btn btn-ghost btn-small" href="{{.SelfURL}}">Meine Teilnahme{{if $drawn}} und mein Ergebnis{{end}}</a></p>{{end}}
+</section>
+
+<section class="card" id="wichtel" aria-labelledby="h-wichtel">
+  <h2 id="h-wichtel">Wichtel</h2>
+  <ul class="people">
+    {{range .Participants}}
+    <li>
+      <span class="status status-{{.Status}}">{{if eq .Status "accepted"}}zugesagt{{else if eq .Status "declined"}}abgesagt{{else}}offen{{end}}</span>
+      <span class="who">
+        <strong>{{.Name}}</strong> <span class="muted">{{.Email}}</span>
+        {{if .IsOrganizer}}<span class="tag">Oberwichtel</span>{{end}}
+        {{if and $e.Shipping (eq .Status "accepted") (not .Address)}}<span class="tag tag-warn">Anschrift fehlt</span>{{end}}
+        {{if .Mail.Failed}}<span class="tag tag-warn">E-Mail nicht zustellbar</span>{{else if .Mail.Pending}}<span class="tag">E-Mail wird versendet</span>{{end}}
+      </span>
+      <span class="row-actions">
+        {{if $drawn}}
+          {{if .RecipientID.Valid}}<form method="post" action="/aktionen/{{$e.ID}}/wichtel/{{.ID}}/senden"><button class="btn btn-ghost btn-small" type="submit">Ergebnis erneut senden</button></form>{{end}}
+        {{else if not .IsOrganizer}}
+          <form method="post" action="/aktionen/{{$e.ID}}/wichtel/{{.ID}}/senden"><button class="btn btn-ghost btn-small" type="submit">Einladung erneut senden</button></form>
+          <form method="post" action="/aktionen/{{$e.ID}}/wichtel/{{.ID}}/entfernen" data-confirm="{{.Name}} wirklich aus der Aktion entfernen?"><button class="btn btn-ghost btn-small btn-danger" type="submit">Entfernen</button></form>
+        {{end}}
+      </span>
+    </li>
+    {{end}}
+  </ul>
+
+  {{if not $drawn}}
+  <h3>Wichtel per E-Mail einladen</h3>
+  <form method="post" action="/aktionen/{{$e.ID}}/wichtel" class="form inline-form">
+    <div>
+      <label for="p-name">Name</label>
+      <input id="p-name" name="name" type="text" required maxlength="80" autocomplete="off">
+    </div>
+    <div>
+      <label for="p-email">E-Mail-Adresse</label>
+      <input id="p-email" name="email" type="email" required autocomplete="off">
+    </div>
+    <button class="btn" type="submit">Einladen</button>
+  </form>
+  <p class="hint">Die Einladung wird sofort versendet. Höchstens {{.MaxPeople}} Wichtel pro Aktion.</p>
+  {{end}}
+</section>
+
+{{if not $drawn}}
+<section class="card" id="selbstanmeldung" aria-labelledby="h-link">
+  <h2 id="h-link">Link zur Selbstanmeldung</h2>
+  <p>Über diesen Link können sich Wichtel selbst anmelden. Verteilen Sie ihn zum Beispiel im Gruppenchat. Wer sich anmeldet, erhält den persönlichen Link per E-Mail und bestätigt darüber die Teilnahme.</p>
+  <div class="copy-row">
+    <input id="signup-url" type="text" readonly value="{{.SignupURL}}" aria-label="Link zur Selbstanmeldung">
+    <button class="btn btn-ghost btn-small" type="button" data-copy="signup-url">Kopieren</button>
+  </div>
+  <form method="post" action="/aktionen/{{$e.ID}}/link-erneuern" data-confirm="Den Link erneuern? Der bisherige Link funktioniert danach nicht mehr.">
+    <button class="linkish" type="submit">Link erneuern und bisherigen sperren</button>
+  </form>
+</section>
+
+<section class="card" id="ausnahmen" aria-labelledby="h-ausnahmen">
+  <h2 id="h-ausnahmen">Ausnahmen</h2>
+  <p>Legen Sie Paare fest, die sich gegenseitig nicht zugelost werden, zum Beispiel Personen im selben Haushalt. Pro Wichtel sind mehrere Ausnahmen möglich.</p>
+  {{if .Exclusions}}
+  <ul class="people">
+    {{range .Exclusions}}
+    <li>
+      <span class="who"><strong>{{.NameA}}</strong> und <strong>{{.NameB}}</strong> ziehen sich nicht gegenseitig.</span>
+      <span class="row-actions">
+        <form method="post" action="/aktionen/{{$e.ID}}/ausnahmen/entfernen">
+          <input type="hidden" name="a" value="{{.A}}"><input type="hidden" name="b" value="{{.B}}">
+          <button class="btn btn-ghost btn-small btn-danger" type="submit">Entfernen</button>
+        </form>
+      </span>
+    </li>
+    {{end}}
+  </ul>
+  {{end}}
+  {{if ge (len .Candidates) 2}}
+  <form method="post" action="/aktionen/{{$e.ID}}/ausnahmen" class="form inline-form">
+    <div>
+      <label for="ex-a">Wichtel</label>
+      <select id="ex-a" name="a" required>
+        <option value="">Bitte wählen</option>
+        {{range .Candidates}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </div>
+    <div>
+      <label for="ex-b">zieht nicht (und umgekehrt)</label>
+      <select id="ex-b" name="b" required>
+        <option value="">Bitte wählen</option>
+        {{range .Candidates}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </div>
+    <button class="btn btn-ghost" type="submit">Ausnahme hinzufügen</button>
+  </form>
+  {{else}}
+  <p class="hint">Ausnahmen lassen sich festlegen, sobald mindestens zwei Wichtel erfasst sind.</p>
+  {{end}}
+</section>
+
+<section class="card" id="auslosung" aria-labelledby="h-auslosung">
+  <h2 id="h-auslosung">Auslosung</h2>
+  <ul class="checklist">
+    <li class="{{if .Check.EnoughPeople}}ok{{else}}todo{{end}}">
+      <span class="mark" aria-hidden="true"></span>
+      <span><span class="sr">{{if .Check.EnoughPeople}}Erfüllt:{{else}}Offen:{{end}}</span> Mindestens {{.MinPeople}} Wichtel haben zugesagt (aktuell {{.Check.Accepted}}).</span>
+    </li>
+    {{if $e.Shipping}}
+    <li class="{{if .Check.MissingAddress}}todo{{else}}ok{{end}}">
+      <span class="mark" aria-hidden="true"></span>
+      <span><span class="sr">{{if .Check.MissingAddress}}Offen:{{else}}Erfüllt:{{end}}</span> Alle bestätigten Wichtel haben eine Postanschrift hinterlegt.{{if .Check.MissingAddress}} Es fehlt: {{range $i, $n := .Check.MissingAddress}}{{if $i}}, {{end}}{{$n}}{{end}}.{{end}}</span>
+    </li>
+    {{end}}
+    {{if .Check.EnoughPeople}}
+    <li class="{{if .Check.Feasible}}ok{{else}}todo{{end}}">
+      <span class="mark" aria-hidden="true"></span>
+      <span><span class="sr">{{if .Check.Feasible}}Erfüllt:{{else}}Offen:{{end}}</span> {{if .Check.Feasible}}Mit den Ausnahmen ist eine Auslosung möglich.{{else}}Mit den gesetzten Ausnahmen ist keine Auslosung möglich. Entfernen Sie Ausnahmen oder laden Sie weitere Wichtel ein.{{end}}</span>
+    </li>
+    {{end}}
+  </ul>
+  {{if .Check.Open}}<p class="hint">{{.Check.Open}} {{if eq .Check.Open 1}}Einladung ist{{else}}Einladungen sind{{end}} noch unbeantwortet. Wer bis zur Auslosung nicht zugesagt hat, nimmt nicht teil.</p>{{end}}
+  <form method="post" action="/aktionen/{{$e.ID}}/auslosen" data-confirm="Auslosung jetzt starten? Danach lassen sich Aktion, Wichtel und Ausnahmen nicht mehr ändern. Alle bestätigten Wichtel erhalten ihr Ergebnis per E-Mail.">
+    <button class="btn" type="submit" {{if not .Check.Ready}}disabled{{end}}>Auslosung starten</button>
+  </form>
+  <p class="hint">Die Auslosung lässt sich nicht wiederholen. Sie selbst sehen nur Ihr eigenes Ergebnis.</p>
+</section>
+{{end}}
+
+<section class="card card-danger" aria-labelledby="h-loeschen">
+  <h2 id="h-loeschen">Aktion löschen</h2>
+  <p>Löscht die Aktion mit allen Wichteln, Wunschzetteln und Anschriften sofort und unwiderruflich.{{if $drawn}} Die persönlichen Links der Wichtel funktionieren danach nicht mehr.{{end}}</p>
+  <form method="post" action="/aktionen/{{$e.ID}}/loeschen" data-confirm="Die Aktion «{{$e.Title}}» wirklich unwiderruflich löschen?">
+    <button class="btn btn-danger" type="submit">Aktion löschen</button>
+  </form>
+</section>
+{{end}}

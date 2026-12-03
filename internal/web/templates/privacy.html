@@ -1,0 +1,33 @@
+{{define "title"}}Datenschutz{{end}}
+{{define "content"}}
+<div class="prose">
+  <h1>Datenschutz</h1>
+  <p>Diese Seite beschreibt, welche Daten die Anwendung technisch verarbeitet. Angaben zur verantwortlichen Stelle und zu Ihren Rechten ergänzt der Betreiber dieser Installation; siehe <a href="/impressum">Impressum</a>.</p>
+
+  <h2>Welche Daten gespeichert werden</h2>
+  <ul>
+    <li><strong>Oberwichtel-Konto:</strong> Name, E-Mail-Adresse und ein nicht umkehrbarer Hash des Kennworts.</li>
+    <li><strong>Aktion:</strong> Titel, Datum, Geschenkwert, Einladungstext und Einstellungen.</li>
+    <li><strong>Wichtel:</strong> Name, E-Mail-Adresse, Zu- oder Absage sowie, falls aktiviert, Wunschzettel und Postanschrift.</li>
+    <li><strong>Auslosung:</strong> die Zuordnung, wer wen beschenkt.</li>
+    <li><strong>E-Mails:</strong> Nachrichten liegen bis zur Zustellung im Postausgang und werden danach gelöscht. Nicht zustellbare Nachrichten werden nach 14 Tagen gelöscht.</li>
+  </ul>
+
+  <h2>Wer was sieht</h2>
+  <ul>
+    <li>Der Oberwichtel sieht Name, E-Mail-Adresse und Status der Wichtel, nicht aber Wunschzettel, Anschriften oder die Zuordnung.</li>
+    <li>Wunschzettel und Postanschrift einer Person sieht nur, wer diese Person beschenkt.</li>
+    <li>Der Betreiber der Installation hat technischen Zugriff auf die Datenbank.</li>
+  </ul>
+
+  <h2>Löschfristen</h2>
+  <ul>
+    <li>Ausgeloste Aktionen: {{.AfterDrawDays}} Tage nach der Auslosung, frühestens {{.AfterDrawDays}} Tage nach dem Datum der Aktion.</li>
+    <li>Nicht ausgeloste Aktionen: nach {{.InactiveDays}} Tagen ohne Aktivität.</li>
+    <li>Oberwichtel können Aktionen und ihr Konto jederzeit selbst löschen.</li>
+  </ul>
+
+  <h2>Cookies und Dritte</h2>
+  <p>Die Anwendung setzt ein Sitzungs-Cookie für angemeldete Oberwichtel sowie kurzzeitig ein Cookie für Statusmeldungen. Beide sind technisch notwendig. Es werden keine Analyse- oder Werbedienste eingebunden und keine Inhalte von Drittservern geladen. E-Mails werden über den vom Betreiber konfigurierten Mailserver versendet.</p>
+</div>
+{{end}}

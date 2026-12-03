@@ -1,0 +1,33 @@
+{{define "title"}}Anmeldung: {{.Event.Title}}{{end}}
+{{define "content"}}
+{{$e := .Event}}
+<div class="narrow">
+  <p class="eyebrow">Wichtel-Aktion</p>
+  <h1>{{$e.Title}}</h1>
+  {{if .Sent}}
+    <p class="notice notice-ok" role="status">Wir haben eine E-Mail an {{.Email}} gesendet. Bitte öffnen Sie den Link darin und bestätigen Sie Ihre Teilnahme. Erst dann sind Sie angemeldet.</p>
+    <p class="hint">Keine E-Mail erhalten? Prüfen Sie den Spam-Ordner oder melden Sie sich in einigen Minuten erneut an.</p>
+  {{else if $e.DrawnAt.Valid}}
+    <p class="notice notice-err">Die Auslosung für diese Aktion hat bereits stattgefunden. Eine Anmeldung ist nicht mehr möglich.</p>
+  {{else}}
+    <dl class="facts">
+      <dt>Organisiert von</dt><dd>{{$e.OrganizerName}}</dd>
+      <dt>Datum</dt><dd>{{fmtDate $e.Date}}</dd>
+      {{if $e.Budget}}<dt>Maximaler Geschenkwert</dt><dd>{{$e.Budget}}</dd>{{end}}
+    </dl>
+    {{with .Error}}<p class="notice notice-err" role="alert">{{.}}</p>{{end}}
+    <form method="post" class="card form">
+      <label for="name">Ihr Name</label>
+      <input id="name" name="name" type="text" required maxlength="80" autocomplete="name" value="{{.Name}}">
+      <label for="email">Ihre E-Mail-Adresse</label>
+      <input id="email" name="email" type="email" required autocomplete="email" value="{{.Email}}" aria-describedby="em-hint">
+      <p class="hint" id="em-hint">An diese Adresse senden wir Ihren persönlichen Link und später das Ergebnis der Auslosung. Der Oberwichtel sieht Ihren Namen und Ihre Adresse.</p>
+      <div class="hp" aria-hidden="true">
+        <label for="website">Dieses Feld bitte leer lassen</label>
+        <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+      </div>
+      <div class="actions"><button class="btn" type="submit">Anmelden</button></div>
+    </form>
+  {{end}}
+</div>
+{{end}}

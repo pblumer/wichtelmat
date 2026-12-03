@@ -1,0 +1,17 @@
+{{define "title"}}Kennwort vergessen{{end}}
+{{define "content"}}
+<div class="narrow">
+  <h1>Kennwort zurücksetzen</h1>
+  {{if .Sent}}
+    <p class="notice notice-ok" role="status">Falls zu dieser Adresse ein Konto besteht, ist eine E-Mail mit einem Link zum Zurücksetzen unterwegs. Der Link ist eine Stunde gültig.</p>
+    <p><a href="/anmelden">Zur Anmeldung</a></p>
+  {{else}}
+    <p>Geben Sie die E-Mail-Adresse Ihres Kontos an. Sie erhalten einen Link, über den Sie ein neues Kennwort setzen.</p>
+    <form method="post" action="/kennwort/vergessen" class="card form">
+      <label for="email">E-Mail-Adresse</label>
+      <input id="email" name="email" type="email" autocomplete="username" required>
+      <div class="actions"><button class="btn" type="submit">Link anfordern</button></div>
+    </form>
+  {{end}}
+</div>
+{{end}}

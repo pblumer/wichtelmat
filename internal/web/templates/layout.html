@@ -1,0 +1,52 @@
+{{define "layout"}}<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="{{block "robots" .}}noindex, nofollow{{end}}">
+<title>{{block "title" .}}{{end}} · {{.AppName}}</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#inhalt">Zum Inhalt springen</a>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <rect x="4" y="13" width="24" height="15" rx="2.5" fill="currentColor" opacity=".9"/>
+        <rect x="2.5" y="9" width="27" height="6" rx="2" fill="currentColor"/>
+        <rect x="14" y="9" width="4" height="19" class="ribbon"/>
+        <path d="M16 9c-2-5-8-5-8-1.500 0 2.500 4 2 8 1.500zm0 0c2-5 8-5 8-1.500 0 2.500-4 2-8 1.500z" class="ribbon"/>
+      </svg>
+      <span>{{.AppName}}</span>
+    </a>
+    <nav aria-label="Hauptnavigation">
+      {{if .User}}
+        <a href="/aktionen">Meine Aktionen</a>
+        <a href="/konto">Konto</a>
+        <a href="/hilfe">Hilfe</a>
+        <form method="post" action="/abmelden"><button class="linkish" type="submit">Abmelden</button></form>
+      {{else}}
+        <a href="/hilfe">Hilfe</a>
+        <a href="/anmelden">Anmelden</a>
+        <a class="btn btn-small" href="/start">Aktion starten</a>
+      {{end}}
+    </nav>
+  </div>
+</header>
+<main id="inhalt" class="wrap">
+  {{with .Flash}}<p class="notice notice-{{.Kind}}" role="status">{{.Text}}</p>{{end}}
+  {{template "content" .}}
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="/hilfe">Hilfe</a>
+    <a href="/datenschutz">Datenschutz</a>
+    <a href="/impressum">Impressum</a>
+    <span class="muted">Ohne Werbung, ohne Tracking.</span>
+  </div>
+</footer>
+<script src="/static/app.js" defer></script>
+</body>
+</html>{{end}}
