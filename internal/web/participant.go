@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -175,6 +176,22 @@ func (s *Server) signupEvent(w http.ResponseWriter, r *http.Request) (*store.Eve
 		s.serverError(w, r, err)
 		return nil, false
 	}
+	// Solange das Konto des Oberwichtels unbestätigt oder gesperrt ist,
+	// wird nichts versendet. Eine Anmeldung bliebe ohne Antwort.
+	organizer, err := s.store.UserByID(r.Context(), e.UserID)
+	if err != nil {
+		s.serverError(w, r, err)
+		return nil, false
+	}
+	switch {
+	case organizer.Blocked():
+		s.errorPage(w, r, http.StatusForbidden, "Die Anmeldung zu dieser Aktion ist derzeit nicht möglich.")
+		return nil, false
+	case !organizer.Verified():
+		s.errorPage(w, r, http.StatusForbidden,
+			"Die Anmeldung ist noch nicht möglich, weil "+e.OrganizerName+" die eigene E-Mail-Adresse noch nicht bestätigt hat. Bitte versuchen Sie es später erneut.")
+		return nil, false
+	}
 	return e, true
 }
 
@@ -233,6 +250,11 @@ func (s *Server) signupSubmit(w http.ResponseWriter, r *http.Request) {
 		if cur.Drawn() {
 			return userError("Die Auslosung hat bereits stattgefunden.")
 		}
+		// Adressen auf der Sperrliste erhalten nichts. Die Antwort bleibt
+		// dieselbe, damit sie nicht verrät, ob eine Adresse gesperrt ist.
+		if blocked, err := tx.IsSuppressed(ctx, email); err != nil || blocked {
+			return err
+		}
 		existing, err := tx.ParticipantByEmail(ctx, e.ID, email)
 		if err == nil {
 			// Bereits erfasst: Der Link wird erneut zugestellt, ohne dass
@@ -279,4 +301,97 @@ func (s *Server) signupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.wake()
 	s.render(w, r, http.StatusOK, "signup.html", view{"Event": e, "Sent": true, "Email": email})
+}
+
+// ------------------------------------------------- Einladungen sperren, melden
+
+// reportTarget lädt den Wichtel zu einem Meldelink. Der Link steht in jeder
+// Einladung und verwendet das persönliche Token.
+func (s *Server) reportTarget(w http.ResponseWriter, r *http.Request) (*store.Participant, *store.Event, bool) {
+	p, err := s.store.ParticipantByToken(r.Context(), r.PathValue("token"))
+	if err == nil && p.IsOrganizer {
+		err = store.ErrNotFound
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		s.errorPage(w, r, http.StatusNotFound,
+			"Dieser Link ist ungültig. Möglicherweise wurde die Aktion bereits gelöscht; dann erhalten Sie von ihr keine Nachrichten mehr.")
+		return nil, nil, false
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return nil, nil, false
+	}
+	e, err := s.store.EventByID(r.Context(), p.EventID)
+	if err != nil {
+		s.serverError(w, r, err)
+		return nil, nil, false
+	}
+	return p, e, true
+}
+
+func (s *Server) reportForm(w http.ResponseWriter, r *http.Request) {
+	p, e, ok := s.reportTarget(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, r, http.StatusOK, "report.html", view{"Event": e, "P": p})
+}
+
+// reportSubmit nimmt die Adresse in die Sperrliste auf und sagt die
+// Teilnahme ab. Mit action=report wird zusätzlich der Betreiber informiert.
+func (s *Server) reportSubmit(w http.ResponseWriter, r *http.Request) {
+	p, e, ok := s.reportTarget(w, r)
+	if !ok {
+		return
+	}
+	action := r.PostFormValue("action")
+	if action != "block" && action != "report" {
+		s.errorPage(w, r, http.StatusBadRequest, "Unbekannte Aktion.")
+		return
+	}
+	now := s.now()
+	if !s.limiter.allow("report-ip:"+s.clientIP(r), 20, time.Hour, now) {
+		s.tooMany(w, r)
+		return
+	}
+	// Je Einladung zählt eine Meldung pro Tag; Wiederholungen ändern nichts.
+	countReport := action == "report" && s.limiter.allow("report:"+hashToken(p.Token), 1, 24*time.Hour, now)
+
+	ctx := r.Context()
+	err := s.store.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.Suppress(ctx, p.Email, now.Unix()); err != nil {
+			return err
+		}
+		if err := tx.DropInvitationsTo(ctx, p.Email); err != nil {
+			return err
+		}
+		cur, err := tx.EventByID(ctx, e.ID)
+		if err != nil {
+			return err
+		}
+		if !cur.Drawn() && p.Status != store.StatusDeclined {
+			if err := tx.UpdateParticipant(ctx, p.ID, store.StatusDeclined, "", ""); err != nil {
+				return err
+			}
+		}
+		if !countReport {
+			return nil
+		}
+		if err := tx.AddAbuseReport(ctx, e.UserID, e.ID, now.Unix()); err != nil {
+			return err
+		}
+		organizer, err := tx.UserByID(ctx, e.UserID)
+		if err != nil {
+			return err
+		}
+		return s.ops.Raise(ctx, tx, store.AlertAbuseReport, e.UserID, fmt.Sprintf(
+			"Eine eingeladene Person hat eine Einladung des Kontos %s zur Aktion «%s» als Missbrauch gemeldet.",
+			organizer.Email, e.Title), now.Unix())
+	})
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.wake()
+	s.render(w, r, http.StatusOK, "report.html", view{"Event": e, "P": p, "Done": true, "Reported": action == "report"})
 }

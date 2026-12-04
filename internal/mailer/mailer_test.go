@@ -4,14 +4,21 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pblumer/wichtelmat/internal/ops"
+	"github.com/pblumer/wichtelmat/internal/store"
 )
 
 func TestBuild(t *testing.T) {
@@ -134,5 +141,122 @@ func TestSMTPSenderRequiresStartTLS(t *testing.T) {
 	err := s.Send(context.Background(), Message{ToEmail: "zoe@example.org", Subject: "Test", Body: "x"})
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Fatalf("Versand ohne STARTTLS muss scheitern, erhalten: %v", err)
+	}
+}
+
+type fakeSender struct {
+	fail bool
+	sent []Message
+}
+
+func (f *fakeSender) Send(_ context.Context, m Message) error {
+	if f.fail {
+		return errors.New("550 <anna@example.org> abgelehnt")
+	}
+	f.sent = append(f.sent, m)
+	return nil
+}
+
+func newWorker(t *testing.T, policy Policy) (*Worker, *fakeSender, *store.Store, int64) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Now().Unix()
+	uid, err := st.CreateUser(ctx, "olga@example.org", "Olga", "x", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkEmailVerified(ctx, uid, "olga@example.org", now); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	w := &Worker{
+		Store: st, Sender: sender, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Wake: make(chan struct{}, 1), Policy: policy,
+		Alerts: &ops.Notifier{AppName: "Test", BaseURL: "http://wichtel.test", AdminEmails: []string{"chef@example.org"}},
+	}
+	return w, sender, st, uid
+}
+
+func enqueue(t *testing.T, st *store.Store, uid int64, kind, to string) {
+	t.Helper()
+	m := store.Mail{UserID: sql.NullInt64{Int64: uid, Valid: uid > 0}, Kind: kind, ToEmail: to, Subject: kind, Body: "x"}
+	if err := st.Enqueue(context.Background(), m, time.Now().Unix()-1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkerTotalQuota(t *testing.T) {
+	ctx := context.Background()
+	w, sender, st, uid := newWorker(t, Policy{QuotaTotal: 2})
+	for _, to := range []string{"a@example.org", "b@example.org", "c@example.org"} {
+		enqueue(t, st, uid, store.MailInvitation, to)
+	}
+	// Betriebsnachrichten zählen nicht zum Kontingent und werden nie angehalten.
+	enqueue(t, st, uid, store.MailReset, "olga@example.org")
+	w.Flush(ctx)
+
+	var invitations, resets, alerts int
+	for _, m := range sender.sent {
+		switch {
+		case m.Subject == store.MailInvitation:
+			invitations++
+		case m.Subject == store.MailReset:
+			resets++
+		case m.ToEmail == "chef@example.org":
+			alerts++
+		}
+	}
+	if invitations != 2 || resets != 1 || alerts != 1 {
+		t.Fatalf("%d Einladungen, %d Kennwort-Mails, %d Warnungen; erwartet 2, 1, 1", invitations, resets, alerts)
+	}
+	groups, _ := st.HeldGroups(ctx)
+	if len(groups) != 1 || groups[0].N != 1 || groups[0].Reason != store.HoldQuotaTotal {
+		t.Fatalf("erwartet eine angehaltene Nachricht wegen des Gesamtkontingents: %+v", groups)
+	}
+
+	// Freigegebene Nachrichten unterliegen dem Kontingent nicht mehr.
+	if _, err := st.ReleaseHeld(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	sender.sent = nil
+	w.Flush(ctx)
+	if len(sender.sent) != 1 || sender.sent[0].Subject != store.MailInvitation {
+		t.Fatalf("freigegebene Nachricht nicht versendet: %+v", sender.sent)
+	}
+	if n, _ := st.MailCount(ctx, store.Day(time.Now()), 0); n != 3 {
+		t.Fatalf("%d Nachrichten gezählt, erwartet 3", n)
+	}
+}
+
+func TestWorkerWarnsOnRepeatedErrors(t *testing.T) {
+	ctx := context.Background()
+	w, sender, st, uid := newWorker(t, Policy{})
+	sender.fail = true
+	for i := 0; i < smtpErrorStreak; i++ {
+		enqueue(t, st, uid, store.MailInvitation, "anna@example.org")
+	}
+	w.Flush(ctx)
+	alerts, _ := st.Alerts(ctx, true, 10)
+	if len(alerts) != 1 || alerts[0].Kind != store.AlertSMTPErrors {
+		t.Fatalf("erwartet genau eine Warnung zum gestörten Versand: %+v", alerts)
+	}
+	// Die Warnmail läuft über denselben Mailserver: Sie erreicht den
+	// Betreiber erst, wenn der Versand wieder funktioniert.
+	sender.fail = false
+	w.Now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+	w.Flush(ctx)
+	warned := 0
+	for _, m := range sender.sent {
+		if m.ToEmail == "chef@example.org" {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Fatalf("%d Warnmails nach Ende der Störung, erwartet 1: %+v", warned, sender.sent)
 	}
 }

@@ -1,0 +1,38 @@
+{{define "title"}}Protokoll{{end}}
+{{define "content"}}
+{{template "adminnav" .}}
+<h1>Protokoll</h1>
+<p class="hint">Einträge werden {{.OpsDays}} Tage aufbewahrt.</p>
+
+<section class="card" aria-labelledby="h-eingriffe">
+  <h2 id="h-eingriffe">Eingriffe der Betreiber</h2>
+  {{if .Entries}}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Betreiber</th><th scope="col">Eingriff</th><th scope="col">Betrifft</th></tr></thead>
+      <tbody>
+        {{range .Entries}}<tr><th scope="row">{{fmtTime .CreatedAt}}</th><td>{{.Admin}}</td><td>{{.Action}}</td><td>{{.Detail}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">Noch keine Eingriffe.</p>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="h-warnungen">
+  <h2 id="h-warnungen">Warnungen</h2>
+  {{if .Alerts}}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Art</th><th scope="col">Meldung</th><th scope="col">Zustand</th></tr></thead>
+      <tbody>
+        {{range .Alerts}}<tr><th scope="row">{{fmtTime .CreatedAt}}</th><td>{{alertTitle .Kind}}</td><td>{{.Message}}{{if .UserID.Valid}} <a href="/admin/konten/{{.UserID.Int64}}">Konto ansehen</a>{{end}}</td><td>{{if .AckedAt.Valid}}quittiert am {{fmtDay .AckedAt.Int64}}{{else}}<span class="tag tag-warn">offen</span>{{end}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">Noch keine Warnungen.</p>
+  {{end}}
+</section>
+{{end}}

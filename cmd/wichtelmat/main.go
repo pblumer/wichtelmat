@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	_ "time/tzdata" // Zeitzonen auch in minimalen Container-Images
 
 	"github.com/pblumer/wichtelmat/internal/mailer"
+	"github.com/pblumer/wichtelmat/internal/ops"
 	"github.com/pblumer/wichtelmat/internal/store"
 	"github.com/pblumer/wichtelmat/internal/web"
 )
@@ -28,6 +30,47 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envInt liest eine nicht negative Ganzzahl. 0 schaltet die jeweilige
+// Grenze ab.
+func envInt(key string, fallback int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s %q ist keine nicht negative Ganzzahl", key, v)
+	}
+	return n, nil
+}
+
+// version liefert den Stand des Programms aus den Build-Informationen.
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	rev, modified := "", false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return info.GoVersion
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if modified {
+		rev += " (geändert)"
+	}
+	return rev + ", " + info.GoVersion
 }
 
 func main() {
@@ -54,6 +97,29 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	quotaUser, err := envInt("MAIL_QUOTA_USER_DAY", 150)
+	if err != nil {
+		return err
+	}
+	quotaTotal, err := envInt("MAIL_QUOTA_TOTAL_DAY", 500)
+	if err != nil {
+		return err
+	}
+	alertSignups, err := envInt("ALERT_SIGNUPS_PER_HOUR", 20)
+	if err != nil {
+		return err
+	}
+	admins := ops.ParseAdminEmails(os.Getenv("ADMIN_EMAILS"))
+	for _, a := range admins {
+		if addr, err := mail.ParseAddress(a); err != nil || addr.Address != a {
+			return fmt.Errorf("ADMIN_EMAILS enthält keine gültige Adresse: %q", a)
+		}
+	}
+	if len(admins) == 0 {
+		log.Warn("ADMIN_EMAILS ist nicht gesetzt: Es gibt keine Betreiberoberfläche, und Warnungen werden nicht per E-Mail versendet.")
+	}
+	notifier := &ops.Notifier{AppName: appName, BaseURL: baseURL, AdminEmails: admins}
+
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return fmt.Errorf("Datenbank öffnen: %w", err)
@@ -63,15 +129,24 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	worker := &mailer.Worker{Store: st, Sender: sender, Log: log, Wake: make(chan struct{}, 1)}
+	worker := &mailer.Worker{
+		Store: st, Sender: sender, Log: log, Wake: make(chan struct{}, 1),
+		Policy: mailer.Policy{QuotaUser: quotaUser, QuotaTotal: quotaTotal}, Alerts: notifier,
+	}
 	go worker.Run(ctx)
-	go janitor(ctx, st, log)
+	go janitor(ctx, st, notifier, worker.Notify, log)
 
 	srv, err := web.New(web.Config{
 		AppName:     appName,
 		BaseURL:     baseURL,
 		ImprintFile: env("IMPRINT_FILE", ""),
 		TrustProxy:  env("TRUST_PROXY", "") == "true",
+
+		AdminEmails:         admins,
+		AlertSignupsPerHour: alertSignups,
+		QuotaUser:           quotaUser,
+		QuotaTotal:          quotaTotal,
+		Version:             version(),
 	}, st, worker.Notify, log)
 	if err != nil {
 		return err
@@ -88,7 +163,8 @@ func run(log *slog.Logger) error {
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.ListenAndServe() }()
-	log.Info("Server gestartet", "adresse", httpServer.Addr, "base_url", baseURL, "datenbank", dbPath)
+	log.Info("Server gestartet", "adresse", httpServer.Addr, "base_url", baseURL, "datenbank", dbPath,
+		"betreiber", len(admins), "kontingent_konto", quotaUser, "kontingent_gesamt", quotaTotal)
 
 	select {
 	case err := <-errCh:
@@ -142,8 +218,9 @@ func newSender(appName string, log *slog.Logger) (mailer.Sender, error) {
 	}, nil
 }
 
-// janitor setzt stündlich die Löschfristen durch.
-func janitor(ctx context.Context, st *store.Store, log *slog.Logger) {
+// janitor setzt stündlich die Löschfristen durch und versendet den
+// täglichen Kurzbericht an den Betreiber.
+func janitor(ctx context.Context, st *store.Store, notifier *ops.Notifier, wake func(), log *slog.Logger) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -152,6 +229,11 @@ func janitor(ctx context.Context, st *store.Store, log *slog.Logger) {
 			log.Error("Löschlauf", "err", err)
 		} else if n > 0 {
 			log.Info("Löschlauf", "geloeschte_aktionen", n)
+		}
+		if err := notifier.Digest(ctx, st, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("Kurzbericht", "err", err)
+		} else {
+			wake()
 		}
 		select {
 		case <-ctx.Done():

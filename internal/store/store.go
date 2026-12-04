@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -116,6 +117,70 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_due ON outbox(failed, next_attempt_at);
 `
 
+// schemaV2 ergänzt Adressbestätigung, Kontosperre, Versandregeln und die
+// Betreiberfunktionen. Bestehende Konten gelten als unbestätigt: Sie
+// versenden nichts an Dritte, bis die Adresse bestätigt ist. Eine Frist
+// erhalten sie nicht (verify_by = 0), damit kein bestehendes Konto ohne
+// Vorwarnung gelöscht wird.
+const schemaV2 = `
+ALTER TABLE users ADD COLUMN email_verified_at INTEGER;
+ALTER TABLE users ADD COLUMN verify_by INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN blocked_at INTEGER;
+ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+CREATE TABLE email_verifications (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email      TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+ALTER TABLE outbox ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE outbox ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE outbox ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbox ADD COLUMN hold_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE outbox ADD COLUMN exempt INTEGER NOT NULL DEFAULT 0;
+UPDATE outbox SET user_id = (SELECT e.user_id FROM participants p JOIN events e ON e.id = p.event_id
+                              WHERE p.id = outbox.participant_id)
+ WHERE participant_id IS NOT NULL;
+CREATE INDEX outbox_user ON outbox(user_id);
+CREATE TABLE mail_counts (
+  day     TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  kind    TEXT NOT NULL,
+  n       INTEGER NOT NULL,
+  PRIMARY KEY (day, user_id, kind)
+);
+CREATE TABLE alerts (
+  id         INTEGER PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  message    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  acked_at   INTEGER
+);
+CREATE TABLE admin_log (
+  id         INTEGER PRIMARY KEY,
+  admin      TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  detail     TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE suppressions (
+  email_hash TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE abuse_reports (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id   INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX abuse_reports_user ON abuse_reports(user_id);
+`
+
 // Open öffnet die Datenbankdatei und legt bei Bedarf das Schema an.
 func Open(path string) (*Store, error) {
 	dsn := "file:" + path +
@@ -140,16 +205,22 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("Schema-Version lesen: %w", err)
 	}
-	if version >= 1 {
-		return nil
-	}
-	return s.InTx(ctx, func(tx *Store) error {
-		if _, err := tx.q.ExecContext(ctx, schema); err != nil {
-			return fmt.Errorf("Schema anlegen: %w", err)
+	steps := []string{schema, schemaV2}
+	for version < len(steps) {
+		step := steps[version]
+		version++
+		err := s.InTx(ctx, func(tx *Store) error {
+			if _, err := tx.q.ExecContext(ctx, step); err != nil {
+				return fmt.Errorf("Schema Version %d anlegen: %w", version, err)
+			}
+			_, err := tx.q.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+			return err
+		})
+		if err != nil {
+			return err
 		}
-		_, err := tx.q.ExecContext(ctx, "PRAGMA user_version = 1")
-		return err
-	})
+	}
+	return nil
 }
 
 // InTx führt fn in einer Schreibtransaktion aus. Die Transaktion sperrt
@@ -180,17 +251,30 @@ func b2i(b bool) int {
 // ---------------------------------------------------------------- Konten
 
 type User struct {
-	ID           int64
-	Email        string
-	Name         string
-	PasswordHash string
-	CreatedAt    int64
+	ID              int64
+	Email           string
+	Name            string
+	PasswordHash    string
+	CreatedAt       int64
+	EmailVerifiedAt sql.NullInt64
+	VerifyBy        int64 // Frist zur Bestätigung der Adresse
+	BlockedAt       sql.NullInt64
+	LastLoginAt     sql.NullInt64
 }
+
+// Verified meldet, ob die E-Mail-Adresse des Kontos bestätigt ist.
+func (u *User) Verified() bool { return u.EmailVerifiedAt.Valid }
+
+// Blocked meldet, ob der Betreiber das Konto gesperrt hat.
+func (u *User) Blocked() bool { return u.BlockedAt.Valid }
+
+// VerifyGraceDays ist die Frist, nach der unbestätigte Konten gelöscht werden.
+const VerifyGraceDays = 7
 
 func (s *Store) CreateUser(ctx context.Context, email, name, hash string, now int64) (int64, error) {
 	res, err := s.q.ExecContext(ctx,
-		`INSERT INTO users (email, name, password_hash, created_at) VALUES (?,?,?,?)`,
-		email, name, hash, now)
+		`INSERT INTO users (email, name, password_hash, created_at, verify_by) VALUES (?,?,?,?,?)`,
+		email, name, hash, now, now+VerifyGraceDays*86400)
 	if isUnique(err) {
 		return 0, ErrDuplicate
 	}
@@ -200,30 +284,94 @@ func (s *Store) CreateUser(ctx context.Context, email, name, hash string, now in
 	return res.LastInsertId()
 }
 
-func (s *Store) scanUser(row *sql.Row) (*User, error) {
+func scanUserRow(row scanner) (*User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.CreatedAt,
+		&u.EmailVerifiedAt, &u.VerifyBy, &u.BlockedAt, &u.LastLoginAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return &u, err
 }
 
-const userCols = `id, email, name, password_hash, created_at`
+const userCols = `u.id, u.email, u.name, u.password_hash, u.created_at,
+	u.email_verified_at, u.verify_by, u.blocked_at, u.last_login_at`
 
 func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
-	return s.scanUser(s.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
+	return scanUserRow(s.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users u WHERE u.email = ?`, email))
 }
 
 func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
-	return s.scanUser(s.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+	return scanUserRow(s.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users u WHERE u.id = ?`, id))
 }
 
-func (s *Store) UpdateUserProfile(ctx context.Context, id int64, name, email string) error {
-	_, err := s.q.ExecContext(ctx, `UPDATE users SET name = ?, email = ? WHERE id = ?`, name, email, id)
+// SetLastLogin vermerkt den Zeitpunkt der letzten Anmeldung.
+func (s *Store) SetLastLogin(ctx context.Context, id, now int64) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, now, id)
+	return err
+}
+
+// SetBlocked sperrt (at gültig) oder entsperrt ein Konto.
+func (s *Store) SetBlocked(ctx context.Context, id int64, at sql.NullInt64) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE users SET blocked_at = ? WHERE id = ?`, at, id)
+	return err
+}
+
+// ------------------------------------------------------ Adressbestätigung
+
+// CreateEmailVerification hinterlegt ein Token, mit dem das Konto die
+// Adresse email bestätigt. Frühere Tokens des Kontos verfallen.
+func (s *Store) CreateEmailVerification(ctx context.Context, tokenHash string, userID int64, email string, expiresAt int64) error {
+	if _, err := s.q.ExecContext(ctx, `DELETE FROM email_verifications WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	_, err := s.q.ExecContext(ctx,
+		`INSERT INTO email_verifications (token_hash, user_id, email, expires_at) VALUES (?,?,?,?)`,
+		tokenHash, userID, email, expiresAt)
+	return err
+}
+
+// EmailVerification liefert Konto und Adresse zu einem gültigen Token.
+func (s *Store) EmailVerification(ctx context.Context, tokenHash string, now int64) (userID int64, email string, err error) {
+	err = s.q.QueryRowContext(ctx,
+		`SELECT user_id, email FROM email_verifications WHERE token_hash = ? AND expires_at > ?`,
+		tokenHash, now).Scan(&userID, &email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrNotFound
+	}
+	return userID, email, err
+}
+
+// MarkEmailVerified bestätigt die Adresse email für das Konto. Weicht sie
+// von der bisherigen ab, wird sie damit zur Adresse des Kontos.
+func (s *Store) MarkEmailVerified(ctx context.Context, userID int64, email string, now int64) error {
+	_, err := s.q.ExecContext(ctx,
+		`UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?`, email, now, userID)
 	if isUnique(err) {
 		return ErrDuplicate
 	}
+	if err != nil {
+		return err
+	}
+	_, err = s.q.ExecContext(ctx, `DELETE FROM email_verifications WHERE user_id = ?`, userID)
+	return err
+}
+
+// PendingEmail liefert die Adresse, deren Bestätigung noch aussteht.
+func (s *Store) PendingEmail(ctx context.Context, userID, now int64) (string, error) {
+	var email string
+	err := s.q.QueryRowContext(ctx,
+		`SELECT email FROM email_verifications WHERE user_id = ? AND expires_at > ?`, userID, now).Scan(&email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return email, err
+}
+
+// UpdateUserName ändert den Namen. Die Adresse ändert sich erst mit ihrer
+// Bestätigung (MarkEmailVerified).
+func (s *Store) UpdateUserName(ctx context.Context, id int64, name string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE users SET name = ? WHERE id = ?`, name, id)
 	return err
 }
 
@@ -247,11 +395,13 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID, exp
 	return err
 }
 
+// UserBySession liefert das Konto zu einer gültigen Sitzung. Gesperrte
+// Konten gelten als abgemeldet.
 func (s *Store) UserBySession(ctx context.Context, tokenHash string, now int64) (*User, error) {
-	return s.scanUser(s.q.QueryRowContext(ctx,
-		`SELECT u.id, u.email, u.name, u.password_hash, u.created_at
+	return scanUserRow(s.q.QueryRowContext(ctx,
+		`SELECT `+userCols+`
 		   FROM sessions s JOIN users u ON u.id = s.user_id
-		  WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash, now))
+		  WHERE s.token_hash = ? AND s.expires_at > ? AND u.blocked_at IS NULL`, tokenHash, now))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
@@ -602,30 +752,74 @@ func (s *Store) ExclusionsByEvent(ctx context.Context, eventID int64) ([]Exclusi
 
 // ---------------------------------------------------------------- Postausgang
 
+// Arten von Nachrichten. Betriebsnachrichten gehen an das Konto selbst oder
+// an den Betreiber und unterliegen keinen Versandregeln. Alle übrigen
+// Nachrichten löst ein Konto gegenüber Dritten aus; für sie gelten
+// Adressbestätigung, Kontingente, Sperren und der Versandstopp.
+const (
+	MailInvitation = "invitation"
+	MailResult     = "result"
+	MailUpdate     = "update"
+	MailStatus     = "status"
+
+	MailVerify = "verify"
+	MailReset  = "reset"
+	MailAlert  = "alert"
+	MailDigest = "digest"
+)
+
+const systemKinds = `'verify','reset','alert','digest'`
+
+// SystemMail meldet, ob kind eine Betriebsnachricht ist.
+func SystemMail(kind string) bool {
+	switch kind {
+	case MailVerify, MailReset, MailAlert, MailDigest:
+		return true
+	}
+	return false
+}
+
+// Gründe, aus denen eine Nachricht angehalten wird.
+const (
+	HoldQuotaUser  = "quota_user"
+	HoldQuotaTotal = "quota_total"
+)
+
 // Mail ist eine zu versendende Nachricht. Sie wird in derselben Transaktion
 // wie die auslösende Änderung gespeichert und danach asynchron versendet.
 type Mail struct {
 	ID            int64
 	ParticipantID sql.NullInt64
+	UserID        sql.NullInt64 // auslösendes Konto
+	Kind          string
 	ToName        string
 	ToEmail       string
 	Subject       string
 	Body          string
 	Attempts      int
+	Exempt        bool // vom Betreiber freigegeben: Kontingente gelten nicht
 }
 
 func (s *Store) Enqueue(ctx context.Context, m Mail, now int64) error {
 	_, err := s.q.ExecContext(ctx,
-		`INSERT INTO outbox (participant_id, to_name, to_email, subject, body, next_attempt_at, created_at)
-		 VALUES (?,?,?,?,?,?,?)`,
-		m.ParticipantID, m.ToName, m.ToEmail, m.Subject, m.Body, now, now)
+		`INSERT INTO outbox (participant_id, user_id, kind, to_name, to_email, subject, body, next_attempt_at, created_at)
+		 VALUES (?,?,?,?,?,?,?,?,?)`,
+		m.ParticipantID, m.UserID, m.Kind, m.ToName, m.ToEmail, m.Subject, m.Body, now, now)
 	return err
 }
 
-func (s *Store) DueMails(ctx context.Context, now int64, limit int) ([]Mail, error) {
+// DueMails liefert fällige Nachrichten. Nachrichten eines Kontos an Dritte
+// sind erst fällig, wenn dessen Adresse bestätigt und das Konto nicht
+// gesperrt ist; mit paused werden nur Betriebsnachrichten geliefert.
+func (s *Store) DueMails(ctx context.Context, now int64, limit int, paused bool) ([]Mail, error) {
 	rows, err := s.q.QueryContext(ctx,
-		`SELECT id, participant_id, to_name, to_email, subject, body, attempts
-		   FROM outbox WHERE failed = 0 AND next_attempt_at <= ? ORDER BY id LIMIT ?`, now, limit)
+		`SELECT o.id, o.participant_id, o.user_id, o.kind, o.to_name, o.to_email, o.subject, o.body,
+		        o.attempts, o.exempt
+		   FROM outbox o LEFT JOIN users u ON u.id = o.user_id
+		  WHERE o.failed = 0 AND o.held = 0 AND o.next_attempt_at <= ?
+		    AND (o.kind IN (`+systemKinds+`)
+		         OR (? = 0 AND (u.id IS NULL OR (u.email_verified_at IS NOT NULL AND u.blocked_at IS NULL))))
+		  ORDER BY o.id LIMIT ?`, now, b2i(paused), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -633,8 +827,8 @@ func (s *Store) DueMails(ctx context.Context, now int64, limit int) ([]Mail, err
 	var out []Mail
 	for rows.Next() {
 		var m Mail
-		if err := rows.Scan(&m.ID, &m.ParticipantID, &m.ToName, &m.ToEmail,
-			&m.Subject, &m.Body, &m.Attempts); err != nil {
+		if err := rows.Scan(&m.ID, &m.ParticipantID, &m.UserID, &m.Kind, &m.ToName, &m.ToEmail,
+			&m.Subject, &m.Body, &m.Attempts, &m.Exempt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -642,10 +836,45 @@ func (s *Store) DueMails(ctx context.Context, now int64, limit int) ([]Mail, err
 	return out, rows.Err()
 }
 
-// MailSent entfernt eine zugestellte Nachricht samt Inhalt.
-func (s *Store) MailSent(ctx context.Context, id int64) error {
+// Day liefert den Kalendertag, unter dem der Versand gezählt wird.
+func Day(t time.Time) string { return t.Format("2006-01-02") }
+
+// MailSent entfernt eine zugestellte Nachricht samt Inhalt und zählt sie
+// für den Tag day. Gespeichert werden nur Tag, Konto, Art und Anzahl.
+func (s *Store) MailSent(ctx context.Context, m Mail, day string) error {
+	return s.InTx(ctx, func(tx *Store) error {
+		if _, err := tx.q.ExecContext(ctx, `DELETE FROM outbox WHERE id = ?`, m.ID); err != nil {
+			return err
+		}
+		_, err := tx.q.ExecContext(ctx,
+			`INSERT INTO mail_counts (day, user_id, kind, n) VALUES (?,?,?,1)
+			 ON CONFLICT (day, user_id, kind) DO UPDATE SET n = n + 1`,
+			day, m.UserID.Int64, m.Kind)
+		return err
+	})
+}
+
+// MailDrop verwirft eine Nachricht, ohne sie zu versenden.
+func (s *Store) MailDrop(ctx context.Context, id int64) error {
 	_, err := s.q.ExecContext(ctx, `DELETE FROM outbox WHERE id = ?`, id)
 	return err
+}
+
+// MailHold hält eine Nachricht an, bis der Betreiber sie freigibt.
+func (s *Store) MailHold(ctx context.Context, id int64, reason string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE outbox SET held = 1, hold_reason = ? WHERE id = ?`, reason, id)
+	return err
+}
+
+// MailCount liefert, wie viele Nachrichten an Dritte am Tag day versendet
+// wurden: für ein Konto oder, mit userID 0, insgesamt.
+func (s *Store) MailCount(ctx context.Context, day string, userID int64) (int, error) {
+	var n int
+	err := s.q.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(n), 0) FROM mail_counts
+		  WHERE day = ? AND kind NOT IN (`+systemKinds+`) AND (? = 0 OR user_id = ?)`,
+		day, userID, userID).Scan(&n)
+	return n, err
 }
 
 // MailRetry vermerkt einen Fehlversuch. Mit failed = true wird nicht mehr
@@ -658,11 +887,11 @@ func (s *Store) MailRetry(ctx context.Context, id, nextAttemptAt int64, failed b
 }
 
 // MailState beschreibt den Versandstand je Wichtel.
-type MailState struct{ Pending, Failed bool }
+type MailState struct{ Pending, Failed, Held bool }
 
 func (s *Store) MailStatesByEvent(ctx context.Context, eventID int64) (map[int64]MailState, error) {
 	rows, err := s.q.QueryContext(ctx,
-		`SELECT o.participant_id, MAX(o.failed), MIN(o.failed)
+		`SELECT o.participant_id, MAX(o.failed), MIN(o.failed), MAX(o.held)
 		   FROM outbox o JOIN participants p ON p.id = o.participant_id
 		  WHERE p.event_id = ? GROUP BY o.participant_id`, eventID)
 	if err != nil {
@@ -672,11 +901,11 @@ func (s *Store) MailStatesByEvent(ctx context.Context, eventID int64) (map[int64
 	out := map[int64]MailState{}
 	for rows.Next() {
 		var id int64
-		var maxFailed, minFailed int
-		if err := rows.Scan(&id, &maxFailed, &minFailed); err != nil {
+		var maxFailed, minFailed, held int
+		if err := rows.Scan(&id, &maxFailed, &minFailed, &held); err != nil {
 			return nil, err
 		}
-		out[id] = MailState{Pending: minFailed == 0, Failed: maxFailed == 1}
+		out[id] = MailState{Pending: minFailed == 0, Failed: maxFailed == 1, Held: held == 1}
 	}
 	return out, rows.Err()
 }
@@ -690,11 +919,16 @@ func (s *Store) ClearMails(ctx context.Context, participantID int64) error {
 
 // ----------------------------------------------------------------- Löschung
 
+// OpsRetentionDays ist die Aufbewahrungsfrist für Versandzähler, Warnungen,
+// Missbrauchsmeldungen und das Betreiberprotokoll.
+const OpsRetentionDays = 90
+
 // Cleanup setzt die Aufbewahrungsfristen durch und liefert die Anzahl
 // gelöschter Aktionen.
 //
 // Ausgeloste Aktionen: 30 Tage nach dem späteren von Auslosung und
 // Aktionsdatum. Nicht ausgeloste Aktionen: nach 120 Tagen ohne Aktivität.
+// Konten mit unbestätigter Adresse: nach Ablauf der Bestätigungsfrist.
 func (s *Store) Cleanup(ctx context.Context, now int64) (int64, error) {
 	const day = 86400
 	res, err := s.q.ExecContext(ctx,
@@ -707,15 +941,26 @@ func (s *Store) Cleanup(ctx context.Context, now int64) (int64, error) {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
-	for _, q := range []string{
-		`DELETE FROM sessions WHERE expires_at <= ?`,
-		`DELETE FROM password_resets WHERE expires_at <= ?`,
-	} {
-		if _, err := s.q.ExecContext(ctx, q, now); err != nil {
+	opsCutoff := now - OpsRetentionDays*day
+	steps := []struct {
+		query string
+		arg   any
+	}{
+		{`DELETE FROM sessions WHERE expires_at <= ?`, now},
+		{`DELETE FROM password_resets WHERE expires_at <= ?`, now},
+		{`DELETE FROM email_verifications WHERE expires_at <= ?`, now},
+		{`DELETE FROM users WHERE email_verified_at IS NULL AND verify_by > 0 AND verify_by < ?`, now},
+		// Gescheiterte und angehaltene Mails werden zwei Wochen aufbewahrt.
+		{`DELETE FROM outbox WHERE (failed = 1 OR held = 1) AND created_at < ?`, now - 14*day},
+		{`DELETE FROM mail_counts WHERE day < ?`, Day(time.Unix(opsCutoff, 0))},
+		{`DELETE FROM alerts WHERE created_at < ?`, opsCutoff},
+		{`DELETE FROM abuse_reports WHERE created_at < ?`, opsCutoff},
+		{`DELETE FROM admin_log WHERE created_at < ?`, opsCutoff},
+	}
+	for _, st := range steps {
+		if _, err := s.q.ExecContext(ctx, st.query, st.arg); err != nil {
 			return n, err
 		}
 	}
-	// Gescheiterte Mails werden zwei Wochen zur Diagnose aufbewahrt.
-	_, err = s.q.ExecContext(ctx, `DELETE FROM outbox WHERE failed = 1 AND created_at + ? < ?`, 14*day, now)
-	return n, err
+	return n, nil
 }

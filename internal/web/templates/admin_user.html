@@ -1,0 +1,107 @@
+{{define "title"}}Konto {{.U.Email}}{{end}}
+{{define "content"}}
+{{template "adminnav" .}}
+{{$u := .U}}
+<p class="crumb"><a href="/admin/konten">Konten</a></p>
+<div class="head-row">
+  <h1>{{$u.Email}}</h1>
+  <span>{{template "userstate" $u}}{{if .TargetIsAdmin}} <span class="tag">Betreiber</span>{{end}}</span>
+</div>
+
+<section class="card" aria-labelledby="h-konto">
+  <h2 id="h-konto">Konto</h2>
+  <dl class="facts">
+    <dt>Name</dt><dd>{{$u.Name}}</dd>
+    <dt>Angelegt</dt><dd>{{fmtTime $u.CreatedAt}}</dd>
+    <dt>Adresse bestätigt</dt><dd>{{if $u.EmailVerifiedAt.Valid}}{{fmtTime $u.EmailVerifiedAt.Int64}}{{else}}nein{{if $u.VerifyBy}}; Löschung am {{fmtDay $u.VerifyBy}}{{end}}{{end}}</dd>
+    {{if .PendingEmail}}<dt>Adressänderung offen</dt><dd>{{.PendingEmail}}</dd>{{end}}
+    <dt>Letzte Anmeldung</dt><dd>{{if $u.LastLoginAt.Valid}}{{fmtTime $u.LastLoginAt.Int64}}{{else}}nie{{end}}</dd>
+    {{if $u.BlockedAt.Valid}}<dt>Gesperrt seit</dt><dd>{{fmtTime $u.BlockedAt.Int64}}</dd>{{end}}
+    <dt>Aktionen</dt><dd>{{$u.Events}}</dd>
+    <dt>Eingeladene Wichtel</dt><dd>{{$u.Participants}}</dd>
+    <dt>E-Mails an Dritte</dt><dd>{{$u.MailsToday}} heute{{if .QuotaUser}} von {{.QuotaUser}}{{end}}, {{$u.Mails7}} in 7 Tagen</dd>
+    <dt>Postausgang</dt><dd>{{$u.Queued}} wartend, {{$u.Held}} angehalten, {{$u.Failed}} nicht zustellbar</dd>
+    <dt>Missbrauchsmeldungen</dt><dd>{{$u.Reports}}</dd>
+  </dl>
+</section>
+
+<section class="card" aria-labelledby="h-eingriffe">
+  <h2 id="h-eingriffe">Eingriffe</h2>
+  {{if .Self}}
+  <p class="muted">Dies ist Ihr eigenes Konto. Sperren und Löschen sind hier nicht möglich.</p>
+  {{else}}
+  <ul class="people">
+    <li>
+      {{if $u.BlockedAt.Valid}}
+      <span class="who"><strong>Sperre aufheben.</strong> Das Konto kann sich wieder anmelden, wartende Nachrichten werden versendet.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/entsperren"><button class="btn btn-ghost btn-small" type="submit">Entsperren</button></form></span>
+      {{else}}
+      <span class="who"><strong>Konto sperren.</strong> Das Konto wird abgemeldet und kann sich nicht mehr anmelden. Seine Nachrichten an Dritte bleiben im Postausgang. Die Daten bleiben erhalten.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/sperren" data-confirm="Das Konto {{$u.Email}} sperren?"><button class="btn btn-ghost btn-small btn-danger" type="submit">Sperren</button></form></span>
+      {{end}}
+    </li>
+    <li>
+      <span class="who"><strong>Konto löschen.</strong> Löscht das Konto mit allen Aktionen, Wichteln, Wunschzetteln und Anschriften sofort und unwiderruflich.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/loeschen" data-confirm="Das Konto {{$u.Email}} mit allen Aktionen unwiderruflich löschen?"><button class="btn btn-small btn-danger" type="submit">Löschen</button></form></span>
+    </li>
+  </ul>
+  {{end}}
+  <h3>Nachrichten des Kontos</h3>
+  <ul class="people">
+    {{if $u.Held}}
+    <li>
+      <span class="who"><strong>Angehaltene Nachrichten freigeben ({{$u.Held}}).</strong> Sie werden versendet; das Kontingent gilt für sie nicht mehr.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/mails"><input type="hidden" name="action" value="release"><button class="btn btn-ghost btn-small" type="submit">Freigeben</button></form></span>
+    </li>
+    <li>
+      <span class="who"><strong>Angehaltene Nachrichten verwerfen ({{$u.Held}}).</strong> Sie werden gelöscht und nicht versendet.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/mails" data-confirm="Die angehaltenen Nachrichten dieses Kontos verwerfen?"><input type="hidden" name="action" value="discard"><button class="btn btn-ghost btn-small btn-danger" type="submit">Verwerfen</button></form></span>
+    </li>
+    {{end}}
+    <li>
+      <span class="who"><strong>Alle unversendeten Nachrichten verwerfen.</strong> Betrifft wartende, angehaltene und nicht zustellbare Nachrichten an Dritte.</span>
+      <span class="row-actions"><form method="post" action="/admin/konten/{{$u.ID}}/mails" data-confirm="Alle unversendeten Nachrichten dieses Kontos verwerfen?"><input type="hidden" name="action" value="discard-all"><button class="btn btn-ghost btn-small btn-danger" type="submit">Verwerfen</button></form></span>
+    </li>
+  </ul>
+</section>
+
+<section class="card" aria-labelledby="h-aktionen">
+  <h2 id="h-aktionen">Aktionen</h2>
+  <p class="hint">Sichtbar sind Rahmendaten, Einladungstext und Mengen. Namen und Adressen der Wichtel, Wunschzettel, Anschriften und Zuordnungen werden hier nicht angezeigt.</p>
+  {{range .Events}}
+  <article class="admin-event">
+    <div class="head-row">
+      <h3>{{.Title}}</h3>
+      <form method="post" action="/admin/aktionen/{{.ID}}/loeschen" data-confirm="Die Aktion «{{.Title}}» unwiderruflich löschen?"><button class="btn btn-ghost btn-small btn-danger" type="submit">Aktion löschen</button></form>
+    </div>
+    <dl class="facts">
+      <dt>Oberwichtel</dt><dd>{{.OrganizerName}}</dd>
+      <dt>Datum</dt><dd>{{fmtDate .Date}}</dd>
+      <dt>Angelegt</dt><dd>{{fmtTime .CreatedAt}}</dd>
+      <dt>Zustand</dt><dd>{{if .DrawnAt.Valid}}ausgelost am {{fmtDay .DrawnAt.Int64}}{{else}}offen{{end}}</dd>
+      <dt>Wichtel</dt><dd>{{.Invited}} eingeladen, {{.Accepted}} zugesagt, {{.Declined}} abgesagt</dd>
+      <dt>Empfänger-Domains</dt><dd>{{range $i, $d := .Domains}}{{if $i}}, {{end}}{{$d.Domain}} ({{$d.N}}){{else}}keine{{end}}</dd>
+    </dl>
+    {{if .Invitation}}<div class="quote pre">{{.Invitation}}</div>{{else}}<p class="muted">Kein eigener Einladungstext.</p>{{end}}
+  </article>
+  {{else}}
+  <p class="muted">Dieses Konto hat keine Aktionen.</p>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="h-versand">
+  <h2 id="h-versand">Versand in den letzten 30 Tagen</h2>
+  {{if .Counts}}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Tag</th><th scope="col">Art</th><th scope="col" class="num-col">Anzahl</th></tr></thead>
+      <tbody>
+        {{range .Counts}}<tr><th scope="row">{{fmtDate .Day}}</th><td>{{kindLabel .Kind}}</td><td class="num-col">{{.N}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">Keine versendeten Nachrichten.</p>
+  {{end}}
+</section>
+{{end}}

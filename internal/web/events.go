@@ -15,6 +15,8 @@ import (
 
 const minParticipants = 3
 
+const suppressedMsg = "Die Inhaberin oder der Inhaber dieser E-Mail-Adresse möchte keine Einladungen erhalten. Die Adresse kann nicht eingeladen werden."
+
 // resendInterval ist der Mindestabstand zwischen zwei Mails an denselben
 // Wichtel, die manuell oder über die Selbstanmeldung ausgelöst werden.
 const resendInterval = 2 * time.Minute
@@ -325,6 +327,7 @@ func (s *Server) eventShow(w http.ResponseWriter, r *http.Request, u *store.User
 		"DeleteAfter":  deleteAfter(e).Format("02.01.2006"),
 		"MaxPeople":    maxParticipants,
 		"MinPeople":    minParticipants,
+		"QuotaUser":    s.cfg.QuotaUser,
 	})
 }
 
@@ -354,6 +357,11 @@ func (s *Server) participantAdd(w http.ResponseWriter, r *http.Request, u *store
 		}
 		if cur.Drawn() {
 			return userError("Die Aktion ist ausgelost. Es können keine Wichtel mehr eingeladen werden.")
+		}
+		if blocked, err := tx.IsSuppressed(r.Context(), email); err != nil {
+			return err
+		} else if blocked {
+			return userError(suppressedMsg)
 		}
 		n, err := tx.CountParticipants(r.Context(), e.ID)
 		if err != nil {
@@ -445,6 +453,13 @@ func (s *Server) participantResend(w http.ResponseWriter, r *http.Request, u *st
 		p, err := ownParticipant(r, tx, e.ID)
 		if err != nil {
 			return err
+		}
+		if !cur.Drawn() {
+			if blocked, err := tx.IsSuppressed(r.Context(), p.Email); err != nil {
+				return err
+			} else if blocked {
+				return userError(suppressedMsg)
+			}
 		}
 		if now.Sub(time.Unix(p.InvitedAt, 0)) < resendInterval {
 			return userError("An " + p.Name + " wurde eben erst eine Nachricht gesendet. Bitte warten Sie zwei Minuten.")

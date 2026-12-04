@@ -23,6 +23,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/pblumer/wichtelmat/internal/draw"
+	"github.com/pblumer/wichtelmat/internal/ops"
 	"github.com/pblumer/wichtelmat/internal/store"
 )
 
@@ -38,6 +39,18 @@ type Config struct {
 	BaseURL     string // öffentliche Adresse ohne abschliessenden Schrägstrich
 	ImprintFile string // optionale Textdatei mit dem Impressum
 	TrustProxy  bool   // Client-Adresse aus X-Forwarded-For lesen
+
+	// AdminEmails sind die Adressen mit Betreiberrechten. Sie gelten nur
+	// für Konten, deren Adresse bestätigt ist. Leer: keine Betreiberseiten.
+	AdminEmails []string
+	// AlertSignupsPerHour: Ab so vielen Registrierungen pro Stunde wird der
+	// Betreiber gewarnt. 0 schaltet die Warnung ab.
+	AlertSignupsPerHour int
+	// QuotaUser und QuotaTotal dienen nur der Anzeige; durchgesetzt werden
+	// die Kontingente vom Mailversand.
+	QuotaUser  int
+	QuotaTotal int
+	Version    string // Stand des Programms, für die Betreiberübersicht
 }
 
 // Server bündelt Abhängigkeiten der HTTP-Handler.
@@ -45,6 +58,7 @@ type Server struct {
 	cfg     Config
 	store   *store.Store
 	wake    func() // stösst den Mailversand an
+	ops     *ops.Notifier
 	log     *slog.Logger
 	pages   map[string]*template.Template
 	limiter *limiter
@@ -60,6 +74,7 @@ const (
 	bcryptCost      = 12
 	sessionLifetime = 30 * 24 * time.Hour
 	resetLifetime   = time.Hour
+	verifyLifetime  = 48 * time.Hour
 	maxBodyBytes    = 64 << 10
 )
 
@@ -73,6 +88,7 @@ func New(cfg Config, st *store.Store, wake func(), log *slog.Logger) (*Server, e
 		cfg:     cfg,
 		store:   st,
 		wake:    wake,
+		ops:     &ops.Notifier{AppName: cfg.AppName, BaseURL: cfg.BaseURL, AdminEmails: cfg.AdminEmails},
 		log:     log,
 		pages:   map[string]*template.Template{},
 		limiter: newLimiter(),
@@ -87,8 +103,13 @@ func New(cfg Config, st *store.Store, wake func(), log *slog.Logger) (*Server, e
 	s.dummyHash = hash
 
 	funcs := template.FuncMap{
-		"fmtDate": fmtDate,
-		"fmtTime": func(ts int64) string { return time.Unix(ts, 0).Format("02.01.2006, 15:04 Uhr") },
+		"fmtDate":    fmtDate,
+		"fmtTime":    func(ts int64) string { return time.Unix(ts, 0).Format("02.01.2006, 15:04 Uhr") },
+		"fmtDay":     func(ts int64) string { return time.Unix(ts, 0).Format("02.01.2006") },
+		"alertTitle": ops.AlertTitle,
+		"kindLabel":  kindLabel,
+		"holdLabel":  holdLabel,
+		"count":      count[int],
 	}
 	entries, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
@@ -128,6 +149,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /kennwort/neu/{token}", s.resetForm)
 	mux.HandleFunc("POST /kennwort/neu/{token}", s.resetSubmit)
 
+	mux.HandleFunc("GET /bestaetigen/{token}", s.verifyForm)
+	mux.HandleFunc("POST /bestaetigen/{token}", s.verifySubmit)
+	mux.HandleFunc("POST /konto/bestaetigung", s.requireUser(s.verifyResend))
+
 	mux.HandleFunc("GET /konto", s.requireUser(s.account))
 	mux.HandleFunc("POST /konto/profil", s.requireUser(s.accountProfile))
 	mux.HandleFunc("POST /konto/kennwort", s.requireUser(s.accountPassword))
@@ -152,6 +177,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /w/{token}", s.participantSubmit)
 	mux.HandleFunc("GET /mitmachen/{token}", s.signupForm)
 	mux.HandleFunc("POST /mitmachen/{token}", s.signupSubmit)
+	mux.HandleFunc("GET /melden/{token}", s.reportForm)
+	mux.HandleFunc("POST /melden/{token}", s.reportSubmit)
+
+	mux.HandleFunc("GET /admin", s.requireAdmin(s.adminHome))
+	mux.HandleFunc("POST /admin/schalter", s.requireAdmin(s.adminSwitch))
+	mux.HandleFunc("POST /admin/warnungen/{id}/quittieren", s.requireAdmin(s.adminAckAlert))
+	mux.HandleFunc("GET /admin/konten", s.requireAdmin(s.adminUsers))
+	mux.HandleFunc("GET /admin/konten/{id}", s.requireAdmin(s.adminUser))
+	mux.HandleFunc("POST /admin/konten/{id}/sperren", s.requireAdmin(s.adminUserBlock))
+	mux.HandleFunc("POST /admin/konten/{id}/entsperren", s.requireAdmin(s.adminUserUnblock))
+	mux.HandleFunc("POST /admin/konten/{id}/loeschen", s.requireAdmin(s.adminUserDelete))
+	mux.HandleFunc("POST /admin/konten/{id}/mails", s.requireAdmin(s.adminUserMails))
+	mux.HandleFunc("POST /admin/aktionen/{id}/loeschen", s.requireAdmin(s.adminEventDelete))
+	mux.HandleFunc("GET /admin/versand", s.requireAdmin(s.adminMail))
+	mux.HandleFunc("POST /admin/versand/angehalten", s.requireAdmin(s.adminHeldAll))
+	mux.HandleFunc("POST /admin/sperrliste/entfernen", s.requireAdmin(s.adminUnsuppress))
+	mux.HandleFunc("GET /admin/protokoll", s.requireAdmin(s.adminLog))
 
 	static, _ := fs.Sub(staticFS, "static")
 	fileServer := http.StripPrefix("/static/", http.FileServerFS(static))
@@ -166,7 +208,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Schutz vor Cross-Site-Request-Forgery: Schreibende Anfragen fremder
 	// Herkunft werden anhand von Sec-Fetch-Site bzw. Origin abgelehnt.
-	var h http.Handler = http.NewCrossOriginProtection().Handler(mux)
+	var h http.Handler = http.NewCrossOriginProtection().Handler(routeRecorder(mux))
 	h = s.withUser(h)
 	h = s.securityHeaders(h)
 	h = s.logging(h)
@@ -185,20 +227,42 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+// routeRecorder merkt sich das Routenmuster, das der Router gewählt hat.
+// Innere Schichten arbeiten mit einer Kopie der Anfrage; ohne diesen
+// Vermerk sähe das Protokoll das Muster nicht.
+func routeRecorder(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Der Router vergleicht dekodierte Pfade: "/%61dmin" träfe "/admin".
+		// Ein vorgeschalteter Proxy, der /admin zusätzlich schützt, vergleicht
+		// je nach Version den kodierten Pfad und liesse eine solche Anfrage
+		// ungeprüft durch. Betreiberseiten gibt es deshalb nur unter ihrer
+		// kanonischen Schreibweise.
+		if r.URL.RawPath != "" && strings.HasPrefix(r.URL.Path, "/admin") {
+			http.NotFound(w, r)
+			return
+		}
+		if route, ok := r.Context().Value(ctxRoute).(*string); ok {
+			_, *route = mux.Handler(r)
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		route := ""
+		r = r.WithContext(context.WithValue(r.Context(), ctxRoute, &route))
 		defer func() {
 			if rec := recover(); rec != nil {
-				s.log.Error("Panik im Handler", "err", rec, "route", r.Pattern)
+				s.log.Error("Panik im Handler", "err", rec, "route", route)
 				if sw.status == http.StatusOK {
 					http.Error(sw, "Interner Fehler", http.StatusInternalServerError)
 				}
 			}
 			// Protokolliert wird das Routenmuster statt des Pfads, damit
 			// persönliche Zugangslinks nicht im Protokoll landen.
-			route := r.Pattern
 			if route == "" {
 				route = r.Method + " (unbekannt)"
 			}
@@ -237,6 +301,7 @@ type ctxKey int
 const (
 	ctxUser ctxKey = iota
 	ctxSession
+	ctxRoute
 )
 
 func (s *Server) sessionCookieName() string {
@@ -280,6 +345,19 @@ func (s *Server) requireUser(h func(http.ResponseWriter, *http.Request, *store.U
 		if u == nil {
 			s.flash(w, "err", "Bitte melden Sie sich an.")
 			http.Redirect(w, r, "/anmelden", http.StatusSeeOther)
+			return
+		}
+		h(w, r, u)
+	}
+}
+
+// requireAdmin lässt nur Konten mit Betreiberrechten zu. Alle anderen
+// erhalten dieselbe Antwort wie für eine nicht existierende Seite.
+func (s *Server) requireAdmin(h func(http.ResponseWriter, *http.Request, *store.User)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u := currentUser(r)
+		if !s.ops.IsAdmin(u) {
+			s.errorPage(w, r, http.StatusNotFound, "Diese Seite existiert nicht.")
 			return
 		}
 		h(w, r, u)
@@ -351,8 +429,12 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page
 	if data == nil {
 		data = view{}
 	}
+	u := currentUser(r)
 	data["AppName"] = s.cfg.AppName
-	data["User"] = currentUser(r)
+	data["User"] = u
+	data["IsAdmin"] = s.ops.IsAdmin(u)
+	// Auf der Bestätigungsseite selbst wäre der Hinweis irreführend.
+	data["Unverified"] = u != nil && !u.Verified() && page != "verify.html"
 	data["Flash"] = s.takeFlash(w, r)
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", data); err != nil {
@@ -389,6 +471,9 @@ func (s *Server) staticPage(page string) http.HandlerFunc {
 		s.render(w, r, http.StatusOK, page, view{
 			"AfterDrawDays": store.RetentionAfterDrawDays,
 			"InactiveDays":  store.RetentionInactiveDays,
+			"OpsDays":       store.OpsRetentionDays,
+			"VerifyDays":    store.VerifyGraceDays,
+			"QuotaUser":     s.cfg.QuotaUser,
 		})
 	}
 }

@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -36,14 +38,45 @@ func (s *Server) startForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/aktionen/neu", http.StatusSeeOther)
 		return
 	}
+	if s.registrationClosed(w, r) {
+		return
+	}
 	s.render(w, r, http.StatusOK, "event_form.html", view{
 		"Mode": "start", "Form": eventForm{}, "Errors": map[string]string{}, "Today": s.today(),
 	})
 }
 
+// registrationClosed beantwortet die Anfrage, falls der Betreiber die
+// Registrierung geschlossen hat, und meldet das zurück.
+func (s *Server) registrationClosed(w http.ResponseWriter, r *http.Request) bool {
+	closed, err := s.store.Flag(r.Context(), store.SettingRegistrationClosed)
+	if err != nil {
+		s.serverError(w, r, err)
+		return true
+	}
+	if closed {
+		s.errorPage(w, r, http.StatusForbidden,
+			"Derzeit können keine neuen Konten angelegt werden. Bestehende Konten können sich weiterhin anmelden.")
+	}
+	return closed
+}
+
+// sendVerification hinterlegt ein Bestätigungstoken für die Adresse email
+// und reiht die zugehörige Mail ein.
+func (s *Server) sendVerification(ctx context.Context, tx *store.Store, u *store.User, email string, now time.Time) error {
+	token := newToken()
+	if err := tx.CreateEmailVerification(ctx, hashToken(token), u.ID, email, now.Add(verifyLifetime).Unix()); err != nil {
+		return err
+	}
+	return tx.Enqueue(ctx, s.verifyMail(u, email, token), now.Unix())
+}
+
 func (s *Server) startSubmit(w http.ResponseWriter, r *http.Request) {
 	if currentUser(r) != nil {
 		http.Redirect(w, r, "/aktionen/neu", http.StatusSeeOther)
+		return
+	}
+	if s.registrationClosed(w, r) {
 		return
 	}
 	if !s.limiter.allow("start:"+s.clientIP(r), 10, time.Hour, s.now()) {
@@ -84,12 +117,33 @@ func (s *Server) startSubmit(w http.ResponseWriter, r *http.Request) {
 	var userID, eventID int64
 	err = s.store.InTx(r.Context(), func(tx *store.Store) error {
 		var err error
-		userID, err = tx.CreateUser(r.Context(), email, form.OrganizerName, string(hash), s.now().Unix())
+		now := s.now()
+		userID, err = tx.CreateUser(r.Context(), email, form.OrganizerName, string(hash), now.Unix())
 		if err != nil {
 			return err
 		}
-		eventID, err = s.createEvent(r, tx, &store.User{ID: userID, Email: email}, form)
-		return err
+		u := &store.User{ID: userID, Email: email, Name: form.OrganizerName}
+		if eventID, err = s.createEvent(r, tx, u, form); err != nil {
+			return err
+		}
+		if err := s.sendVerification(r.Context(), tx, u, email, now); err != nil {
+			return err
+		}
+		if err := tx.SetLastLogin(r.Context(), userID, now.Unix()); err != nil {
+			return err
+		}
+		if limit := s.cfg.AlertSignupsPerHour; limit > 0 {
+			n, err := tx.CountUsersSince(r.Context(), now.Add(-time.Hour).Unix())
+			if err != nil {
+				return err
+			}
+			if n >= limit {
+				return s.ops.Raise(r.Context(), tx, store.AlertSignupBurst, 0, fmt.Sprintf(
+					"In der letzten Stunde wurden %d Konten angelegt. Die Registrierung lässt sich in der Betreiberübersicht schliessen.", n),
+					now.Unix())
+			}
+		}
+		return nil
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		errs["email"] = "Für diese Adresse besteht bereits ein Konto. Bitte melden Sie sich an oder setzen Sie das Kennwort zurück."
@@ -104,7 +158,8 @@ func (s *Server) startSubmit(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.flash(w, "ok", "Die Aktion wurde angelegt. Laden Sie nun die Wichtel ein.")
+	s.wake()
+	s.flash(w, "ok", "Die Aktion wurde angelegt. Laden Sie nun die Wichtel ein. Die Einladungen werden versendet, sobald Sie Ihre E-Mail-Adresse bestätigt haben.")
 	http.Redirect(w, r, fmt.Sprintf("/aktionen/%d", eventID), http.StatusSeeOther)
 }
 
@@ -162,6 +217,16 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, "login.html", view{
 			"Email": rawEmail, "Error": "E-Mail-Adresse oder Kennwort ist nicht korrekt.",
 		})
+		return
+	}
+	if u.Blocked() {
+		s.render(w, r, http.StatusForbidden, "login.html", view{
+			"Email": rawEmail, "Error": "Dieses Konto wurde vom Betreiber gesperrt. Die Kontaktangaben finden Sie im Impressum.",
+		})
+		return
+	}
+	if err := s.store.SetLastLogin(r.Context(), u.ID, now.Unix()); err != nil {
+		s.serverError(w, r, err)
 		return
 	}
 	if err := s.startSession(w, r, u.ID); err != nil {
@@ -255,6 +320,17 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		if err := tx.DeletePasswordResets(r.Context(), userID); err != nil {
 			return err
 		}
+		// Der Link kam per E-Mail an die Adresse des Kontos: Wer ihn
+		// benutzt, hat damit zugleich die Adresse bestätigt.
+		u, err := tx.UserByID(r.Context(), userID)
+		if err != nil {
+			return err
+		}
+		if !u.Verified() {
+			if err := tx.MarkEmailVerified(r.Context(), userID, u.Email, s.now().Unix()); err != nil {
+				return err
+			}
+		}
 		return tx.DeleteUserSessions(r.Context(), userID, "")
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -265,6 +341,7 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	s.wake()
 	s.clearSessionCookie(w)
 	s.flash(w, "ok", "Das Kennwort wurde geändert. Bitte melden Sie sich an.")
 	http.Redirect(w, r, "/anmelden", http.StatusSeeOther)
@@ -272,14 +349,25 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 
 // -------------------------------------------------------------------- Konto
 
+func (s *Server) accountView(r *http.Request, u *store.User) view {
+	pending, err := s.store.PendingEmail(r.Context(), u.ID, s.now().Unix())
+	if err != nil {
+		s.log.Error("Ausstehende Adresse lesen", "err", err)
+	}
+	if pending == u.Email {
+		pending = ""
+	}
+	return view{"Name": u.Name, "Email": u.Email, "Verified": u.Verified(), "PendingEmail": pending, "ErrorSection": ""}
+}
+
 func (s *Server) account(w http.ResponseWriter, r *http.Request, u *store.User) {
-	s.render(w, r, http.StatusOK, "account.html", view{"Name": u.Name, "Email": u.Email})
+	s.render(w, r, http.StatusOK, "account.html", s.accountView(r, u))
 }
 
 func (s *Server) accountError(w http.ResponseWriter, r *http.Request, u *store.User, section, msg string) {
-	s.render(w, r, http.StatusUnprocessableEntity, "account.html", view{
-		"Name": u.Name, "Email": u.Email, "ErrorSection": section, "Error": msg,
-	})
+	data := s.accountView(r, u)
+	data["ErrorSection"], data["Error"] = section, msg
+	s.render(w, r, http.StatusUnprocessableEntity, "account.html", data)
 }
 
 func (s *Server) checkPassword(u *store.User, password string) bool {
@@ -301,11 +389,27 @@ func (s *Server) accountProfile(w http.ResponseWriter, r *http.Request, u *store
 		s.accountError(w, r, u, "profile", "Das aktuelle Kennwort ist nicht korrekt.")
 		return
 	}
+	// Eine neue Adresse gilt erst, wenn sie über den zugesandten Link
+	// bestätigt wurde. Bis dahin bleibt die bisherige Adresse bestehen.
+	changed := email != u.Email
+	now := s.now()
+	if changed && !s.limiter.allow("verify:"+strconv.FormatInt(u.ID, 10), 5, time.Hour, now) {
+		s.tooMany(w, r)
+		return
+	}
 	err := s.store.InTx(r.Context(), func(tx *store.Store) error {
-		if err := tx.UpdateUserProfile(r.Context(), u.ID, name, email); err != nil {
+		if err := tx.UpdateUserName(r.Context(), u.ID, name); err != nil {
 			return err
 		}
-		return tx.UpdateOrganizerEmail(r.Context(), u.ID, email)
+		if !changed {
+			return nil
+		}
+		if _, err := tx.UserByEmail(r.Context(), email); err == nil {
+			return store.ErrDuplicate
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return s.sendVerification(r.Context(), tx, &store.User{ID: u.ID, Name: name}, email, now)
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		s.accountError(w, r, u, "profile", "Diese E-Mail-Adresse wird bereits von einem anderen Konto verwendet.")
@@ -315,7 +419,12 @@ func (s *Server) accountProfile(w http.ResponseWriter, r *http.Request, u *store
 		s.serverError(w, r, err)
 		return
 	}
-	s.flash(w, "ok", "Die Kontodaten wurden gespeichert.")
+	if changed {
+		s.wake()
+		s.flash(w, "ok", "Der Name wurde gespeichert. Wir haben eine E-Mail an "+email+" gesendet; die neue Adresse gilt, sobald Sie sie über den Link darin bestätigen.")
+	} else {
+		s.flash(w, "ok", "Die Kontodaten wurden gespeichert.")
+	}
 	http.Redirect(w, r, "/konto", http.StatusSeeOther)
 }
 

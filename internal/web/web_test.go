@@ -25,14 +25,22 @@ type testEnv struct {
 	http  *httptest.Server
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+const adminEmail = "chef@example.org"
+
+func newTestEnv(t *testing.T) *testEnv { return newTestEnvWith(t, nil) }
+
+func newTestEnvWith(t *testing.T, adjust func(*Config)) *testEnv {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv, err := New(Config{AppName: "Testwichtel", BaseURL: "http://wichtel.test"}, st, nil,
+	cfg := Config{AppName: "Testwichtel", BaseURL: "http://wichtel.test", AdminEmails: []string{adminEmail}}
+	if adjust != nil {
+		adjust(&cfg)
+	}
+	srv, err := New(cfg, st, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -74,16 +82,49 @@ func (e *testEnv) post(c *http.Client, path string, form url.Values) (int, strin
 func (e *testEnv) drain() []store.Mail {
 	e.t.Helper()
 	ctx := context.Background()
-	mails, err := e.store.DueMails(ctx, time.Now().Add(time.Hour).Unix(), 1000)
+	// Wie der Mailversand berücksichtigt der Helfer den Versandstopp.
+	paused, err := e.store.Flag(ctx, store.SettingMailPaused)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	mails, err := e.store.DueMails(ctx, time.Now().Add(time.Hour).Unix(), 1000, paused)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	for _, m := range mails {
-		if err := e.store.MailSent(ctx, m.ID); err != nil {
+		if err := e.store.MailSent(ctx, m, store.Day(time.Now())); err != nil {
 			e.t.Fatal(err)
 		}
 	}
 	return mails
+}
+
+var verifyRe = regexp.MustCompile(`/bestaetigen/[A-Za-z0-9_-]+`)
+
+// verifyPath sucht in den Mails den Bestätigungslink an die Adresse email.
+func verifyPath(t *testing.T, mails []store.Mail, email string) string {
+	t.Helper()
+	for _, m := range mails {
+		if m.Kind == store.MailVerify && m.ToEmail == email {
+			if path := verifyRe.FindString(m.Body); path != "" {
+				return path
+			}
+		}
+	}
+	t.Fatalf("keine Bestätigungsmail an %s", email)
+	return ""
+}
+
+// register legt Konto und erste Aktion an und bestätigt die Adresse über
+// den zugesandten Link. Der Postausgang ist danach leer.
+func (e *testEnv) register(c *http.Client, email string) {
+	e.t.Helper()
+	status, body := e.post(c, "/start", startForm(email))
+	if status != http.StatusOK {
+		e.t.Fatalf("Start: Status %d\n%s", status, body)
+	}
+	_, body = e.post(c, verifyPath(e.t, e.drain(), email), nil)
+	mustContain(e.t, body, "Ihre E-Mail-Adresse ist bestätigt.")
 }
 
 var linkRe = regexp.MustCompile(`http://wichtel\.test(/w/[A-Za-z0-9_-]+)`)
@@ -131,6 +172,7 @@ func TestFullFlow(t *testing.T) {
 	if strings.Contains(body, "no value") {
 		t.Fatal("Vorlage gibt «no value» aus")
 	}
+	e.post(organizer, verifyPath(t, e.drain(), "olga@example.org"), nil)
 
 	// Drei Wichtel einladen.
 	for _, p := range [][2]string{{"Anna", "anna@example.org"}, {"Ben", "ben@example.org"}, {"Cleo", "cleo@example.org"}} {
@@ -285,7 +327,7 @@ func TestSelfSignup(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	organizer := e.client()
-	e.post(organizer, "/start", startForm("olga@example.org"))
+	e.register(organizer, "olga@example.org")
 	ev, err := e.store.EventByID(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +375,7 @@ func TestSelfSignup(t *testing.T) {
 func TestLoginAndPasswordReset(t *testing.T) {
 	e := newTestEnv(t)
 	c := e.client()
-	e.post(c, "/start", startForm("olga@example.org"))
+	e.register(c, "olga@example.org")
 	e.post(c, "/abmelden", nil)
 
 	_, body := e.post(c, "/anmelden", url.Values{"email": {"olga@example.org"}, "password": {"falsch-falsch"}})

@@ -1,0 +1,30 @@
+{{define "title"}}Einladungen sperren{{end}}
+{{define "content"}}
+{{$e := .Event}}
+<div class="narrow wide">
+  <h1>Keine Einladungen mehr erhalten</h1>
+  {{if .Done}}
+    <p class="notice notice-ok" role="status">Ihre Adresse erhält von {{.AppName}} keine Einladungen mehr.{{if .Reported}} Ihre Meldung wurde an den Betreiber weitergeleitet.{{end}}</p>
+    <p>Sollten Sie später doch teilnehmen wollen, hebt der Betreiber die Sperre auf Anfrage auf. Die Kontaktangaben finden Sie im <a href="/impressum">Impressum</a>.</p>
+  {{else}}
+    <p>Sie wurden von <strong>{{$e.OrganizerName}}</strong> zur Wichtel-Aktion <strong>«{{$e.Title}}»</strong> eingeladen. Die Einladung ging an {{.P.Email}}.</p>
+    <section class="card" aria-labelledby="h-block">
+      <h2 id="h-block">Einladungen sperren</h2>
+      <p>Ihre Adresse erhält von {{.AppName}} keine Einladungen mehr, auch nicht von anderen Konten. Ihre Teilnahme an dieser Aktion wird abgesagt, sofern noch nicht ausgelost wurde. Gespeichert wird dafür nur ein nicht umkehrbarer Hashwert Ihrer Adresse.</p>
+      <form method="post">
+        <input type="hidden" name="action" value="block">
+        <button class="btn" type="submit">Einladungen sperren</button>
+      </form>
+    </section>
+    <section class="card card-danger" aria-labelledby="h-report">
+      <h2 id="h-report">Als Missbrauch melden</h2>
+      <p>Wählen Sie dies, wenn Sie die einladende Person nicht kennen oder die Einladung Werbung oder Belästigung enthält. Zusätzlich zur Sperre wird der Betreiber informiert und prüft das einladende Konto. Der Betreiber erfährt dabei nicht, wer gemeldet hat.</p>
+      <form method="post">
+        <input type="hidden" name="action" value="report">
+        <button class="btn btn-danger" type="submit">Sperren und melden</button>
+      </form>
+    </section>
+    <p class="hint">Sie möchten nur diese eine Aktion absagen? Das geht über den <a href="/w/{{.P.Token}}">persönlichen Link</a> aus Ihrer Einladung.</p>
+  {{end}}
+</div>
+{{end}}

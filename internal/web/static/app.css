@@ -206,3 +206,36 @@ nav .linkish:hover { text-decoration: underline; }
   .site-footer .muted { margin-left: 0; }
   .card { padding: 1.1rem 1rem; }
 }
+
+/* Hinweise und Betrieb */
+.notice-warn { background: var(--warn-bg); color: var(--warn-ink); }
+.notice > :last-child { margin-bottom: 0; }
+.notice p { margin-bottom: .4rem; }
+.notice form { margin: 0; }
+.notice-warn .linkish, .notice-warn a { color: inherit; }
+.tag-err { background: var(--err-bg); color: var(--err-ink); border-color: transparent; }
+
+.subnav { gap: .4rem; margin: 0 0 1.4rem; border-bottom: 1px solid var(--line); padding-bottom: .6rem; }
+.subnav a:not(.btn) { padding: .3rem .8rem; border-radius: 99px; }
+.subnav a[aria-current=page] { background: var(--green); color: var(--green-ink); font-weight: 600; }
+
+.tiles { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); margin: 0 0 1rem; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1.1rem; display: flex; flex-direction: column; gap: .1rem; }
+.tile-warn { border-color: var(--berry); border-width: 2px; }
+.tile-label { font-size: .82rem; color: var(--muted); font-weight: 600; }
+.tile-value { font-family: var(--serif); font-size: 2rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.tile-of { font-family: var(--sans); font-size: .95rem; font-weight: 400; color: var(--muted); }
+.tile-sub { font-size: .82rem; color: var(--muted); }
+
+.table-wrap { overflow-x: auto; }
+.card.table-wrap { padding: .4rem 1rem; }
+table.data { width: 100%; border-collapse: collapse; font-size: .92rem; }
+table.data th, table.data td { text-align: left; padding: .5rem .7rem; border-top: 1px solid var(--line); vertical-align: top; }
+table.data thead th { border-top: 0; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+table.data tbody th { font-weight: 600; }
+table.data .num-col { text-align: right; font-variant-numeric: tabular-nums; }
+table.data .error-col { overflow-wrap: anywhere; min-width: 14rem; color: var(--muted); }
+.search-form { margin-bottom: 1.3rem; }
+.admin-event { border-top: 1px solid var(--line); padding: 1rem 0 .4rem; }
+.admin-event .head-row { margin-bottom: .6rem; }
+.admin-event h3 { margin: 0; }

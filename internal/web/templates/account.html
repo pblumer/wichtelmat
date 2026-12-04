@@ -10,11 +10,18 @@
       <label for="name">Name</label>
       <input id="name" name="name" type="text" required maxlength="80" autocomplete="name" value="{{.Name}}">
       <label for="email">E-Mail-Adresse</label>
-      <input id="email" name="email" type="email" required autocomplete="username" value="{{.Email}}">
+      <input id="email" name="email" type="email" required autocomplete="username" value="{{.Email}}" aria-describedby="em-state">
+      <p class="hint" id="em-state">{{if .Verified}}Diese Adresse ist bestätigt.{{else}}Diese Adresse ist noch nicht bestätigt.{{end}} Eine neue Adresse gilt erst, nachdem Sie den Link bestätigt haben, den wir an die neue Adresse senden.</p>
       <label for="cp1">Aktuelles Kennwort zur Bestätigung</label>
       <input id="cp1" name="current_password" type="password" required autocomplete="current-password">
       <div class="actions"><button class="btn" type="submit">Speichern</button></div>
     </form>
+    {{if .PendingEmail}}
+    <div class="notice notice-warn">
+      <p>Die Änderung auf <strong>{{.PendingEmail}}</strong> wartet auf Bestätigung. Bis dahin gilt die bisherige Adresse.</p>
+      <form method="post" action="/konto/bestaetigung"><input type="hidden" name="back" value="/konto"><button class="linkish" type="submit">Bestätigungslink erneut senden</button></form>
+    </div>
+    {{end}}
   </section>
 
   <section class="card" aria-labelledby="h-kennwort">

@@ -6,7 +6,7 @@
   <h1>{{$e.Title}}</h1>
   {{if .Sent}}
     <p class="notice notice-ok" role="status">Wir haben eine E-Mail an {{.Email}} gesendet. Bitte öffnen Sie den Link darin und bestätigen Sie Ihre Teilnahme. Erst dann sind Sie angemeldet.</p>
-    <p class="hint">Keine E-Mail erhalten? Prüfen Sie den Spam-Ordner oder melden Sie sich in einigen Minuten erneut an.</p>
+    <p class="hint">Keine E-Mail erhalten? Prüfen Sie den Spam-Ordner oder melden Sie sich in einigen Minuten erneut an. Falls Sie den Empfang von Einladungen früher gesperrt haben, erhalten Sie keine Nachricht; wenden Sie sich in diesem Fall an den Betreiber (siehe <a href="/impressum">Impressum</a>).</p>
   {{else if $e.DrawnAt.Valid}}
     <p class="notice notice-err">Die Auslosung für diese Aktion hat bereits stattgefunden. Eine Anmeldung ist nicht mehr möglich.</p>
   {{else}}

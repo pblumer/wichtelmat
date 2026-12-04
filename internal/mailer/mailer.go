@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pblumer/wichtelmat/internal/ops"
 	"github.com/pblumer/wichtelmat/internal/store"
 )
 
@@ -160,13 +161,38 @@ var backoff = []time.Duration{
 	3 * time.Hour, 6 * time.Hour, 12 * time.Hour,
 }
 
+// Policy sind die Versandregeln für Nachrichten, die Konten an Dritte
+// auslösen. 0 bedeutet: keine Grenze.
+type Policy struct {
+	QuotaUser  int // Nachrichten je Konto und Kalendertag
+	QuotaTotal int // Nachrichten insgesamt je Kalendertag
+}
+
+// smtpErrorStreak ist die Zahl aufeinanderfolgender Fehlversuche, ab der
+// der Betreiber gewarnt wird.
+const smtpErrorStreak = 5
+
 // Worker versendet die Nachrichten aus dem Postausgang.
 type Worker struct {
 	Store  *store.Store
 	Sender Sender
 	Log    *slog.Logger
 	// Wake stösst den Versand sofort an; ohne Signal wird periodisch geprüft.
-	Wake chan struct{}
+	Wake   chan struct{}
+	Policy Policy
+	// Alerts benachrichtigt den Betreiber; nil schaltet Warnungen ab.
+	Alerts *ops.Notifier
+	// Now liefert die aktuelle Zeit; nil steht für time.Now.
+	Now func() time.Time
+
+	errStreak int
+}
+
+func (w *Worker) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }
 
 // Notify weckt den Worker, ohne zu blockieren.
@@ -195,7 +221,12 @@ func (w *Worker) Run(ctx context.Context) {
 // Flush versendet alle fälligen Nachrichten einmal.
 func (w *Worker) Flush(ctx context.Context) {
 	for ctx.Err() == nil {
-		mails, err := w.Store.DueMails(ctx, time.Now().Unix(), 20)
+		paused, err := w.Store.Flag(ctx, store.SettingMailPaused)
+		if err != nil {
+			w.Log.Error("Einstellung lesen", "err", err)
+			return
+		}
+		mails, err := w.Store.DueMails(ctx, w.now().Unix(), 20, paused)
 		if err != nil {
 			w.Log.Error("Postausgang lesen", "err", err)
 			return
@@ -217,12 +248,89 @@ func (w *Worker) Flush(ctx context.Context) {
 	}
 }
 
+func (w *Worker) raise(ctx context.Context, kind string, userID int64, msg string) {
+	if w.Alerts == nil {
+		return
+	}
+	if err := w.Alerts.Raise(ctx, w.Store, kind, userID, msg, w.now().Unix()); err != nil {
+		w.Log.Error("Warnung anlegen", "art", kind, "err", err)
+	}
+}
+
+// screen wendet Sperrliste und Kontingente an. send meldet, ob die
+// Nachricht versendet werden darf; ok ist false, wenn sich der Stand nicht
+// speichern liess.
+func (w *Worker) screen(ctx context.Context, m store.Mail, day string) (send, ok bool) {
+	if store.SystemMail(m.Kind) {
+		return true, true
+	}
+	fail := func(what string, err error) (bool, bool) {
+		w.Log.Error(what, "id", m.ID, "err", err)
+		return false, false
+	}
+	if m.Kind == store.MailInvitation {
+		blocked, err := w.Store.IsSuppressed(ctx, m.ToEmail)
+		if err != nil {
+			return fail("Sperrliste lesen", err)
+		}
+		if blocked {
+			if err := w.Store.MailDrop(ctx, m.ID); err != nil {
+				return fail("Mail verwerfen", err)
+			}
+			return false, true
+		}
+	}
+	if m.Exempt {
+		return true, true
+	}
+	hold := func(reason, alert string, userID int64, msg string) (bool, bool) {
+		if err := w.Store.MailHold(ctx, m.ID, reason); err != nil {
+			return fail("Mail anhalten", err)
+		}
+		w.raise(ctx, alert, userID, msg)
+		return false, true
+	}
+	if w.Policy.QuotaUser > 0 && m.UserID.Valid {
+		n, err := w.Store.MailCount(ctx, day, m.UserID.Int64)
+		if err != nil {
+			return fail("Versandzähler lesen", err)
+		}
+		if n >= w.Policy.QuotaUser {
+			who := fmt.Sprintf("Konto %d", m.UserID.Int64)
+			if u, err := w.Store.UserByID(ctx, m.UserID.Int64); err == nil {
+				who = "Das Konto " + u.Email
+			}
+			return hold(store.HoldQuotaUser, store.AlertQuotaUser, m.UserID.Int64, fmt.Sprintf(
+				"%s hat das Tageskontingent von %d Nachrichten erreicht. Weitere Nachrichten dieses Kontos werden angehalten, bis sie freigegeben oder verworfen werden.",
+				who, w.Policy.QuotaUser))
+		}
+	}
+	if w.Policy.QuotaTotal > 0 {
+		n, err := w.Store.MailCount(ctx, day, 0)
+		if err != nil {
+			return fail("Versandzähler lesen", err)
+		}
+		if n >= w.Policy.QuotaTotal {
+			return hold(store.HoldQuotaTotal, store.AlertQuotaTotal, 0, fmt.Sprintf(
+				"Das Tageskontingent der Installation von %d Nachrichten ist erreicht. Weitere Nachrichten aller Konten werden angehalten, bis sie freigegeben oder verworfen werden.",
+				w.Policy.QuotaTotal))
+		}
+	}
+	return true, true
+}
+
 // deliver versendet eine Nachricht und vermerkt das Ergebnis. Die Rückgabe
 // false bedeutet, dass der Vermerk in der Datenbank gescheitert ist.
 func (w *Worker) deliver(ctx context.Context, m store.Mail) bool {
+	day := store.Day(w.now())
+	send, ok := w.screen(ctx, m, day)
+	if !send {
+		return ok
+	}
 	err := w.Sender.Send(ctx, Message{ToName: m.ToName, ToEmail: m.ToEmail, Subject: m.Subject, Body: m.Body})
 	if err == nil {
-		if err := w.Store.MailSent(ctx, m.ID); err != nil {
+		w.errStreak = 0
+		if err := w.Store.MailSent(ctx, m, day); err != nil {
 			w.Log.Error("Mail als versendet markieren", "id", m.ID, "err", err)
 			return false
 		}
@@ -232,15 +340,26 @@ func (w *Worker) deliver(ctx context.Context, m store.Mail) bool {
 		return false // Abbruch beim Herunterfahren zählt nicht als Fehlversuch.
 	}
 	failed := m.Attempts >= len(backoff)
-	next := time.Now()
+	next := w.now()
 	if !failed {
 		next = next.Add(backoff[m.Attempts])
 	}
 	// Die Empfängeradresse wird bewusst nicht protokolliert.
-	w.Log.Warn("Mailversand fehlgeschlagen", "id", m.ID, "versuch", m.Attempts+1, "endgültig", failed, "err", err)
+	w.Log.Warn("Mailversand fehlgeschlagen", "id", m.ID, "versuch", m.Attempts+1, "endgültig", failed,
+		"err", store.RedactAddresses(err.Error()))
 	if err := w.Store.MailRetry(ctx, m.ID, next.Unix(), failed, err.Error()); err != nil {
 		w.Log.Error("Fehlversuch vermerken", "id", m.ID, "err", err)
 		return false
+	}
+	w.errStreak++
+	if failed {
+		w.raise(ctx, store.AlertMailFailed, 0,
+			"Mindestens eine Nachricht konnte nach wiederholten Versuchen nicht zugestellt werden. Die Fehlermeldungen stehen unter «Versand».")
+	}
+	if w.errStreak == smtpErrorStreak {
+		w.raise(ctx, store.AlertSMTPErrors, 0, fmt.Sprintf(
+			"%d Zustellversuche in Folge sind gescheitert. Möglicherweise ist der Mailserver nicht erreichbar oder lehnt die Anmeldung ab.",
+			smtpErrorStreak))
 	}
 	return true
 }

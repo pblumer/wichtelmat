@@ -1,0 +1,152 @@
+{{define "title"}}Betrieb{{end}}
+{{define "content"}}
+{{template "adminnav" .}}
+{{$s := .Stats}}
+<h1>Betriebsübersicht</h1>
+
+<section class="card{{if .Alerts}} card-danger{{end}}" aria-labelledby="h-warn">
+  <h2 id="h-warn">Offene Warnungen</h2>
+  {{if .Alerts}}
+  <ul class="people">
+    {{range .Alerts}}
+    <li>
+      <span class="who">
+        <strong>{{alertTitle .Kind}}</strong> <span class="muted">{{fmtTime .CreatedAt}}</span><br>
+        {{.Message}}
+        {{if .UserID.Valid}}<a href="/admin/konten/{{.UserID.Int64}}">Konto ansehen</a>{{end}}
+      </span>
+      <span class="row-actions">
+        <form method="post" action="/admin/warnungen/{{.ID}}/quittieren"><button class="btn btn-ghost btn-small" type="submit">Quittieren</button></form>
+      </span>
+    </li>
+    {{end}}
+  </ul>
+  <p class="hint">Solange eine Warnung offen ist, wird zur selben Ursache keine weitere E-Mail versendet.</p>
+  {{else}}
+  <p class="muted">Keine offenen Warnungen.</p>
+  {{end}}
+</section>
+
+<section aria-labelledby="h-zahlen">
+  <h2 id="h-zahlen">Kennzahlen</h2>
+  <div class="tiles">
+    <div class="tile">
+      <span class="tile-label">Konten</span>
+      <span class="tile-value">{{$s.Users}}</span>
+      <span class="tile-sub">{{$s.UsersVerified}} bestätigt, {{$s.UsersBlocked}} gesperrt</span>
+    </div>
+    <div class="tile">
+      <span class="tile-label">Neue Konten</span>
+      <span class="tile-value">{{$s.UsersNew7}}</span>
+      <span class="tile-sub">in 7 Tagen; {{$s.UsersNew30}} in 30 Tagen; {{$s.SignupsLastHour}} in der letzten Stunde</span>
+    </div>
+    <div class="tile">
+      <span class="tile-label">Angemeldet</span>
+      <span class="tile-value">{{$s.UsersActive30}}</span>
+      <span class="tile-sub">Konten mit Anmeldung in 30 Tagen</span>
+    </div>
+    <div class="tile">
+      <span class="tile-label">Aktionen</span>
+      <span class="tile-value">{{$s.Events}}</span>
+      <span class="tile-sub">{{$s.EventsDrawn}} ausgelost, {{$s.EventsNew7}} neu in 7 Tagen</span>
+    </div>
+    <div class="tile">
+      <span class="tile-label">Wichtel</span>
+      <span class="tile-value">{{$s.Participants}}</span>
+      <span class="tile-sub">{{$s.ParticipantsAccepted}} zugesagt (ohne Oberwichtel)</span>
+    </div>
+    <div class="tile">
+      <span class="tile-label">E-Mails heute</span>
+      <span class="tile-value">{{$s.MailsToday}}{{if .QuotaTotal}}<span class="tile-of"> von {{.QuotaTotal}}</span>{{end}}</span>
+      <span class="tile-sub">an Dritte; {{$s.Mails7}} in 7 Tagen</span>
+    </div>
+    <div class="tile{{if or $s.MailsHeld $s.MailsFailed}} tile-warn{{end}}">
+      <span class="tile-label">Postausgang</span>
+      <span class="tile-value">{{$s.MailsQueued}}</span>
+      <span class="tile-sub">wartend; {{$s.MailsHeld}} angehalten, {{$s.MailsFailed}} nicht zustellbar</span>
+    </div>
+    <div class="tile{{if $s.Reports30}} tile-warn{{end}}">
+      <span class="tile-label">Missbrauchsmeldungen</span>
+      <span class="tile-value">{{$s.Reports30}}</span>
+      <span class="tile-sub">in 30 Tagen; {{count $s.Suppressions "Adresse" "Adressen"}} gesperrt</span>
+    </div>
+  </div>
+  <p class="hint">Die Zahlen zeigen den heutigen Bestand. Gelöschte Konten und Aktionen sind nicht mehr enthalten.</p>
+</section>
+
+<section class="card" aria-labelledby="h-schalter">
+  <h2 id="h-schalter">Notschalter</h2>
+  <ul class="people">
+    <li>
+      <span class="who">
+        <strong>Registrierung</strong>
+        {{if .RegistrationClosed}}<span class="tag tag-err">geschlossen</span>{{else}}<span class="tag tag-done">offen</span>{{end}}<br>
+        <span class="muted">Geschlossen: Es können keine neuen Konten angelegt werden. Bestehende Konten arbeiten weiter.</span>
+      </span>
+      <span class="row-actions">
+        <form method="post" action="/admin/schalter">
+          <input type="hidden" name="key" value="registration">
+          {{if .RegistrationClosed}}<input type="hidden" name="value" value="0"><button class="btn btn-ghost btn-small" type="submit">Öffnen</button>
+          {{else}}<input type="hidden" name="value" value="1"><button class="btn btn-ghost btn-small btn-danger" type="submit">Schliessen</button>{{end}}
+        </form>
+      </span>
+    </li>
+    <li>
+      <span class="who">
+        <strong>Versand an Dritte</strong>
+        {{if .MailPaused}}<span class="tag tag-err">gestoppt</span>{{else}}<span class="tag tag-done">aktiv</span>{{end}}<br>
+        <span class="muted">Gestoppt: Einladungen, Ergebnisse und Benachrichtigungen bleiben im Postausgang. Adressbestätigungen, Kennwort-Mails und Warnungen werden weiter versendet.</span>
+      </span>
+      <span class="row-actions">
+        <form method="post" action="/admin/schalter">
+          <input type="hidden" name="key" value="mail">
+          {{if .MailPaused}}<input type="hidden" name="value" value="0"><button class="btn btn-ghost btn-small" type="submit">Fortsetzen</button>
+          {{else}}<input type="hidden" name="value" value="1"><button class="btn btn-ghost btn-small btn-danger" type="submit">Stoppen</button>{{end}}
+        </form>
+      </span>
+    </li>
+  </ul>
+</section>
+
+<section class="card" aria-labelledby="h-tage">
+  <h2 id="h-tage">Letzte 14 Tage</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Tag</th><th scope="col" class="num-col">Neue Konten</th><th scope="col" class="num-col">Neue Aktionen</th><th scope="col" class="num-col">E-Mails an Dritte</th></tr></thead>
+      <tbody>
+        {{range .Days}}<tr><th scope="row">{{fmtDate .Day}}</th><td class="num-col">{{.Registrations}}</td><td class="num-col">{{.Events}}</td><td class="num-col">{{.Mails}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h-neu">
+  <h2 id="h-neu">Neueste Konten</h2>
+  {{if .Recent}}
+  <ul class="people">
+    {{range .Recent}}
+    <li>
+      <span class="who"><a href="/admin/konten/{{.ID}}"><strong>{{.Email}}</strong></a> <span class="muted">{{.Name}}, seit {{fmtTime .CreatedAt}}</span> {{template "userstate" .}}</span>
+      <span class="muted">{{count .Events "Aktion" "Aktionen"}}, {{.Participants}} Wichtel</span>
+    </li>
+    {{end}}
+  </ul>
+  <p><a href="/admin/konten">Alle Konten</a></p>
+  {{else}}
+  <p class="muted">Noch keine Konten.</p>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="h-system">
+  <h2 id="h-system">Einstellungen dieser Installation</h2>
+  <dl class="facts">
+    <dt>Programmstand</dt><dd>{{if .Version}}{{.Version}}{{else}}unbekannt{{end}}</dd>
+    <dt>Tageskontingent je Konto</dt><dd>{{if .QuotaUser}}{{.QuotaUser}} E-Mails{{else}}nicht begrenzt{{end}}</dd>
+    <dt>Tageskontingent gesamt</dt><dd>{{if .QuotaTotal}}{{.QuotaTotal}} E-Mails{{else}}nicht begrenzt{{end}}</dd>
+    <dt>Warnung bei Registrierungen</dt><dd>{{if .AlertSignups}}ab {{.AlertSignups}} pro Stunde{{else}}abgeschaltet{{end}}</dd>
+    <dt>Frist zur Adressbestätigung</dt><dd>{{.VerifyDays}} Tage, danach wird das Konto gelöscht</dd>
+    <dt>Aufbewahrung der Betriebsdaten</dt><dd>{{.OpsDays}} Tage</dd>
+  </dl>
+  <p class="hint">Die Werte stammen aus der Umgebung des Dienstes und lassen sich hier nicht ändern.</p>
+</section>
+{{end}}

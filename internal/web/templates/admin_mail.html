@@ -1,0 +1,105 @@
+{{define "title"}}Versand und Missbrauch{{end}}
+{{define "content"}}
+{{template "adminnav" .}}
+{{$s := .Stats}}
+<h1>Versand und Missbrauch</h1>
+
+<div class="tiles">
+  <div class="tile">
+    <span class="tile-label">E-Mails heute</span>
+    <span class="tile-value">{{$s.MailsToday}}{{if .QuotaTotal}}<span class="tile-of"> von {{.QuotaTotal}}</span>{{end}}</span>
+    <span class="tile-sub">an Dritte; je Konto höchstens {{if .QuotaUser}}{{.QuotaUser}}{{else}}unbegrenzt{{end}}</span>
+  </div>
+  <div class="tile">
+    <span class="tile-label">Wartend</span>
+    <span class="tile-value">{{$s.MailsQueued}}</span>
+    <span class="tile-sub">{{if .MailPaused}}Versand an Dritte ist gestoppt{{else}}werden laufend versendet{{end}}</span>
+  </div>
+  <div class="tile{{if $s.MailsHeld}} tile-warn{{end}}">
+    <span class="tile-label">Angehalten</span>
+    <span class="tile-value">{{$s.MailsHeld}}</span>
+    <span class="tile-sub">warten auf Ihre Entscheidung</span>
+  </div>
+  <div class="tile{{if $s.MailsFailed}} tile-warn{{end}}">
+    <span class="tile-label">Nicht zustellbar</span>
+    <span class="tile-value">{{$s.MailsFailed}}</span>
+    <span class="tile-sub">werden nach 14 Tagen gelöscht</span>
+  </div>
+</div>
+{{if .MailPaused}}<p class="notice notice-warn">Der Versand an Dritte ist gestoppt. Fortsetzen lässt er sich in der <a href="/admin">Übersicht</a>.</p>{{end}}
+
+<section class="card" aria-labelledby="h-held">
+  <h2 id="h-held">Angehaltene Nachrichten</h2>
+  {{if .Held}}
+  <ul class="people">
+    {{range .Held}}
+    <li>
+      <span class="who">
+        {{if .UserID}}<a href="/admin/konten/{{.UserID}}"><strong>{{.UserEmail}}</strong></a>{{else}}<strong>ohne Konto</strong>{{end}}:
+        {{count .N "Nachricht" "Nachrichten"}} <span class="muted">({{holdLabel .Reason}})</span>
+      </span>
+      {{if .UserID}}
+      <span class="row-actions">
+        <form method="post" action="/admin/konten/{{.UserID}}/mails"><input type="hidden" name="action" value="release"><input type="hidden" name="back" value="/admin/versand"><button class="btn btn-ghost btn-small" type="submit">Freigeben</button></form>
+        <form method="post" action="/admin/konten/{{.UserID}}/mails" data-confirm="Die angehaltenen Nachrichten dieses Kontos verwerfen?"><input type="hidden" name="action" value="discard"><input type="hidden" name="back" value="/admin/versand"><button class="btn btn-ghost btn-small btn-danger" type="submit">Verwerfen</button></form>
+      </span>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+  <div class="actions">
+    <form method="post" action="/admin/versand/angehalten" data-confirm="Alle angehaltenen Nachrichten freigeben?"><input type="hidden" name="action" value="release"><button class="btn btn-ghost btn-small" type="submit">Alle freigeben</button></form>
+    <form method="post" action="/admin/versand/angehalten" data-confirm="Alle angehaltenen Nachrichten verwerfen?"><input type="hidden" name="action" value="discard"><button class="btn btn-ghost btn-small btn-danger" type="submit">Alle verwerfen</button></form>
+  </div>
+  <p class="hint">Prüfen Sie vor der Freigabe das Konto: Einladungstext, Anzahl und Domains der Empfänger. Freigegebene Nachrichten unterliegen keinem Kontingent mehr. Der Inhalt einzelner Nachrichten wird hier nicht angezeigt.</p>
+  {{else}}
+  <p class="muted">Keine angehaltenen Nachrichten.</p>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="h-reports">
+  <h2 id="h-reports">Missbrauchsmeldungen</h2>
+  {{if .Reports}}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Gemeldetes Konto</th><th scope="col">Aktion</th></tr></thead>
+      <tbody>
+        {{range .Reports}}<tr><th scope="row">{{fmtTime .CreatedAt}}</th><td><a href="/admin/konten/{{.UserID}}">{{.UserEmail}}</a></td><td>{{if .EventTitle}}{{.EventTitle}}{{else}}<span class="muted">gelöscht</span>{{end}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Wer gemeldet hat, wird nicht gespeichert.</p>
+  {{else}}
+  <p class="muted">Keine Meldungen.</p>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="h-failed">
+  <h2 id="h-failed">Nicht zustellbare Nachrichten</h2>
+  {{if .Failed}}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Eingereiht</th><th scope="col">Art</th><th scope="col">Empfänger-Domain</th><th scope="col">Konto</th><th scope="col">Fehler</th></tr></thead>
+      <tbody>
+        {{range .Failed}}<tr><th scope="row">{{fmtTime .CreatedAt}}</th><td>{{kindLabel .Kind}}</td><td>{{.Domain}}</td><td>{{if .UserID}}<a href="/admin/konten/{{.UserID}}">{{.UserEmail}}</a>{{else}}<span class="muted">System</span>{{end}}</td><td class="error-col">{{.Error}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Viele Fehler bei einem Konto deuten auf erfundene oder gesammelte Adressen hin. Viele Fehler über alle Konten deuten auf eine Störung des Mailservers oder eine Sperre durch empfangende Server hin.</p>
+  {{else}}
+  <p class="muted">Keine nicht zustellbaren Nachrichten.</p>
+  {{end}}
+</section>
+
+<section class="card" id="sperrliste" aria-labelledby="h-sperrliste">
+  <h2 id="h-sperrliste">Sperrliste</h2>
+  <p>Adressen, die den Empfang von Einladungen gesperrt haben: {{$s.Suppressions}}. Die Liste enthält nur Hashwerte und lässt sich nicht einsehen. Auf Anfrage der betroffenen Person entfernen Sie hier eine Adresse.</p>
+  <form method="post" action="/admin/sperrliste/entfernen" class="form inline-form">
+    <div>
+      <label for="unsup">E-Mail-Adresse</label>
+      <input id="unsup" name="email" type="email" required autocomplete="off">
+    </div>
+    <button class="btn btn-ghost" type="submit">Von der Sperrliste entfernen</button>
+  </form>
+</section>
+{{end}}

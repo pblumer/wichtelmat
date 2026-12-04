@@ -1,0 +1,17 @@
+{{define "title"}}E-Mail-Adresse bestätigen{{end}}
+{{define "content"}}
+<div class="narrow">
+  <h1>E-Mail-Adresse bestätigen</h1>
+  {{if .Invalid}}
+    <p class="notice notice-err" role="alert">Dieser Bestätigungslink ist ungültig oder abgelaufen.</p>
+    <p>Melden Sie sich an und fordern Sie über den Hinweis oben auf der Seite einen neuen Link an.</p>
+    <p><a class="btn" href="/anmelden">Anmelden</a></p>
+  {{else}}
+    <p>Bestätigen Sie, dass die Adresse <strong>{{.Email}}</strong> zu Ihrem Konto gehört.</p>
+    <form method="post" class="card form">
+      <div class="actions"><button class="btn" type="submit">Adresse bestätigen</button></div>
+    </form>
+    <p class="hint">Sie haben kein Konto angelegt? Dann schliessen Sie diese Seite. Ohne Bestätigung wird nichts in Ihrem Namen versendet.</p>
+  {{end}}
+</div>
+{{end}}

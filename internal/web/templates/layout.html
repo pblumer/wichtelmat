@@ -26,6 +26,7 @@
         <a href="/aktionen">Meine Aktionen</a>
         <a href="/konto">Konto</a>
         <a href="/hilfe">Hilfe</a>
+        {{if .IsAdmin}}<a href="/admin">Betrieb</a>{{end}}
         <form method="post" action="/abmelden"><button class="linkish" type="submit">Abmelden</button></form>
       {{else}}
         <a href="/hilfe">Hilfe</a>
@@ -37,6 +38,12 @@
 </header>
 <main id="inhalt" class="wrap">
   {{with .Flash}}<p class="notice notice-{{.Kind}}" role="status">{{.Text}}</p>{{end}}
+  {{if .Unverified}}
+  <div class="notice notice-warn">
+    <p><strong>Ihre E-Mail-Adresse ist noch nicht bestätigt.</strong> Wir haben einen Bestätigungslink an {{.User.Email}} gesendet. Einladungen an Ihre Wichtel werden erst nach der Bestätigung versendet.{{if .User.VerifyBy}} Ohne Bestätigung wird das Konto am {{fmtDay .User.VerifyBy}} gelöscht.{{end}}</p>
+    <form method="post" action="/konto/bestaetigung"><button class="linkish" type="submit">Bestätigungslink erneut senden</button></form>
+  </div>
+  {{end}}
   {{template "content" .}}
 </main>
 <footer class="site-footer">
@@ -50,3 +57,14 @@
 <script src="/static/app.js" defer></script>
 </body>
 </html>{{end}}
+
+{{define "adminnav"}}
+<nav class="subnav" aria-label="Betrieb">
+  <a href="/admin" {{if eq .Tab "home"}}aria-current="page"{{end}}>Übersicht</a>
+  <a href="/admin/konten" {{if eq .Tab "users"}}aria-current="page"{{end}}>Konten</a>
+  <a href="/admin/versand" {{if eq .Tab "mail"}}aria-current="page"{{end}}>Versand und Missbrauch</a>
+  <a href="/admin/protokoll" {{if eq .Tab "log"}}aria-current="page"{{end}}>Protokoll</a>
+</nav>
+{{end}}
+
+{{define "userstate"}}{{if .BlockedAt.Valid}}<span class="tag tag-err">gesperrt</span>{{else if .EmailVerifiedAt.Valid}}<span class="tag tag-done">bestätigt</span>{{else}}<span class="tag tag-warn">unbestätigt</span>{{end}}{{end}}

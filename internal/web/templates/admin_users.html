@@ -1,0 +1,53 @@
+{{define "title"}}Konten{{end}}
+{{define "content"}}
+{{template "adminnav" .}}
+<h1>Konten</h1>
+<form method="get" action="/admin/konten" class="form inline-form search-form">
+  <div>
+    <label for="q">Suche nach Adresse oder Name</label>
+    <input id="q" name="q" type="text" maxlength="100" value="{{.Search}}">
+  </div>
+  <button class="btn btn-ghost" type="submit">Suchen</button>
+</form>
+{{if .Users}}
+<div class="card table-wrap">
+  <table class="data">
+    <thead>
+      <tr>
+        <th scope="col">Konto</th>
+        <th scope="col">Zustand</th>
+        <th scope="col">Angelegt</th>
+        <th scope="col">Letzte Anmeldung</th>
+        <th scope="col" class="num-col">Aktionen</th>
+        <th scope="col" class="num-col">Wichtel</th>
+        <th scope="col" class="num-col">E-Mails heute</th>
+        <th scope="col" class="num-col">7 Tage</th>
+        <th scope="col">Auffällig</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Users}}
+      <tr>
+        <th scope="row"><a href="/admin/konten/{{.ID}}">{{.Email}}</a><br><span class="muted">{{.Name}}</span></th>
+        <td>{{template "userstate" .}}</td>
+        <td>{{fmtDay .CreatedAt}}</td>
+        <td>{{if .LastLoginAt.Valid}}{{fmtDay .LastLoginAt.Int64}}{{else}}nie{{end}}</td>
+        <td class="num-col">{{.Events}}</td>
+        <td class="num-col">{{.Participants}}</td>
+        <td class="num-col">{{.MailsToday}}</td>
+        <td class="num-col">{{.Mails7}}</td>
+        <td>
+          {{if .Held}}<span class="tag tag-warn">{{.Held}} angehalten</span>{{end}}
+          {{if .Failed}}<span class="tag tag-warn">{{.Failed}} nicht zustellbar</span>{{end}}
+          {{if .Reports}}<span class="tag tag-err">{{count .Reports "Meldung" "Meldungen"}}</span>{{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{if .Truncated}}<p class="hint">Angezeigt werden die {{.Limit}} neuesten Treffer. Grenzen Sie die Suche ein, um ältere Konten zu finden.</p>{{end}}
+{{else}}
+<p class="card empty">Keine Konten gefunden.</p>
+{{end}}
+{{end}}

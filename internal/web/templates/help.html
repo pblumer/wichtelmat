@@ -7,6 +7,7 @@
   <h2>Für Oberwichtel</h2>
   <ol>
     <li><strong>Aktion anlegen.</strong> Sie erfassen Titel, Datum und optional einen maximalen Geschenkwert. Dabei entsteht Ihr Konto, mit dem Sie mehrere Aktionen verwalten können.</li>
+    <li><strong>E-Mail-Adresse bestätigen.</strong> Sie erhalten eine E-Mail mit einem Bestätigungslink. Einladungen werden erst versendet, nachdem Sie Ihre Adresse bestätigt haben.</li>
     <li><strong>Wichtel einladen.</strong> Sie erfassen Name und E-Mail-Adresse jeder Person oder verteilen den Link zur Selbstanmeldung. Jede Person erhält einen persönlichen Link.</li>
     <li><strong>Ausnahmen festlegen.</strong> Paare, die sich gegenseitig nicht ziehen sollen, schliessen Sie aus. Pro Wichtel sind mehrere Ausnahmen möglich.</li>
     <li><strong>Auslosen.</strong> Sobald mindestens drei Wichtel zugesagt haben, starten Sie die Auslosung. Jede Person erhält ihr Ergebnis per E-Mail.</li>
@@ -26,6 +27,15 @@
   <h3>Warum lässt sich die Auslosung nicht starten?</h3>
   <p>Die Aktionsseite zeigt die offenen Voraussetzungen: mindestens drei Zusagen, bei Wichteln per Post eine Anschrift aller bestätigten Wichtel, und Ausnahmen, die noch eine gültige Zuordnung zulassen.</p>
 
+  <h3>Warum muss ich meine E-Mail-Adresse bestätigen?</h3>
+  <p>Damit niemand unter einer fremden Adresse Einladungen versenden kann. Bis zur Bestätigung warten Ihre Einladungen im Postausgang. Ein Konto, dessen Adresse nicht innert {{.VerifyDays}} Tagen bestätigt wird, wird samt seinen Aktionen gelöscht.</p>
+
+  <h3>Meine Einladungen wurden angehalten. Warum?</h3>
+  <p>{{if .QuotaUser}}Pro Konto werden höchstens {{.QuotaUser}} E-Mails pro Tag versendet. {{end}}Weitere Nachrichten werden angehalten und vom Betreiber geprüft. Diese Grenze schützt alle Beteiligten vor unerwünschten Massen-E-Mails. Die Kontaktangaben des Betreibers finden Sie im <a href="/impressum">Impressum</a>.</p>
+
+  <h3>Ich möchte keine Einladungen mehr erhalten.</h3>
+  <p>Jede Einladung enthält am Ende einen Link, über den Sie weitere Einladungen an Ihre Adresse sperren. Dort können Sie eine Einladung auch als Missbrauch melden. Die Sperre hebt der Betreiber auf Anfrage wieder auf.</p>
+
   <h3>Was geschieht mit unbeantworteten Einladungen?</h3>
   <p>Wer bis zur Auslosung nicht zugesagt hat, nimmt nicht teil. Eine Auslosung lässt sich nicht wiederholen.</p>
 
@@ -36,7 +46,7 @@
   <p>Der Oberwichtel kann die Einladung und nach der Auslosung das Ergebnis erneut an Ihre Adresse senden lassen, ohne den Inhalt zu sehen.</p>
 
   <h3>Wie lange bleiben die Daten gespeichert?</h3>
-  <p>Eine ausgeloste Aktion wird {{.AfterDrawDays}} Tage nach der Auslosung gelöscht, frühestens jedoch {{.AfterDrawDays}} Tage nach dem Datum der Aktion. Eine nicht ausgeloste Aktion wird nach {{.InactiveDays}} Tagen ohne Aktivität gelöscht. Oberwichtel-Konten bleiben bestehen, bis sie im Konto gelöscht werden.</p>
+  <p>Eine ausgeloste Aktion wird {{.AfterDrawDays}} Tage nach der Auslosung gelöscht, frühestens jedoch {{.AfterDrawDays}} Tage nach dem Datum der Aktion. Eine nicht ausgeloste Aktion wird nach {{.InactiveDays}} Tagen ohne Aktivität gelöscht. Oberwichtel-Konten mit bestätigter Adresse bleiben bestehen, bis sie im Konto gelöscht werden.</p>
 
   <h3>Was kostet die Nutzung?</h3>
   <p>Nichts. Es werden keine Zahlungsdaten erfragt, es gibt keine Werbung und kein Tracking.</p>

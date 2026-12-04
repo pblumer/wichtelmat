@@ -41,7 +41,7 @@
         <strong>{{.Name}}</strong> <span class="muted">{{.Email}}</span>
         {{if .IsOrganizer}}<span class="tag">Oberwichtel</span>{{end}}
         {{if and $e.Shipping (eq .Status "accepted") (not .Address)}}<span class="tag tag-warn">Anschrift fehlt</span>{{end}}
-        {{if .Mail.Failed}}<span class="tag tag-warn">E-Mail nicht zustellbar</span>{{else if .Mail.Pending}}<span class="tag">E-Mail wird versendet</span>{{end}}
+        {{if .Mail.Failed}}<span class="tag tag-warn">E-Mail nicht zustellbar</span>{{else if .Mail.Held}}<span class="tag tag-warn">Versand angehalten</span>{{else if .Mail.Pending}}{{if $.Unverified}}<span class="tag tag-warn">wartet auf Ihre Adressbestätigung</span>{{else}}<span class="tag">E-Mail wird versendet</span>{{end}}{{end}}
       </span>
       <span class="row-actions">
         {{if $drawn}}
@@ -68,13 +68,14 @@
     </div>
     <button class="btn" type="submit">Einladen</button>
   </form>
-  <p class="hint">Die Einladung wird sofort versendet. Höchstens {{.MaxPeople}} Wichtel pro Aktion.</p>
+  <p class="hint">{{if .Unverified}}Die Einladungen werden versendet, sobald Sie Ihre E-Mail-Adresse bestätigt haben.{{else}}Die Einladung wird sofort versendet.{{end}} Höchstens {{.MaxPeople}} Wichtel pro Aktion.{{if .QuotaUser}} Pro Konto werden höchstens {{.QuotaUser}} E-Mails pro Tag versendet; weitere werden angehalten und vom Betreiber geprüft.{{end}}</p>
   {{end}}
 </section>
 
 {{if not $drawn}}
 <section class="card" id="selbstanmeldung" aria-labelledby="h-link">
   <h2 id="h-link">Link zur Selbstanmeldung</h2>
+  {{if .Unverified}}<p class="notice notice-warn">Der Link funktioniert erst, nachdem Sie Ihre E-Mail-Adresse bestätigt haben.</p>{{end}}
   <p>Über diesen Link können sich Wichtel selbst anmelden. Verteilen Sie ihn zum Beispiel im Gruppenchat. Wer sich anmeldet, erhält den persönlichen Link per E-Mail und bestätigt darüber die Teilnahme.</p>
   <div class="copy-row">
     <input id="signup-url" type="text" readonly value="{{.SignupURL}}" aria-label="Link zur Selbstanmeldung">
